@@ -1,0 +1,25 @@
+# Maintainer: Prestron Systems <dev@prestron.org>
+pkgname=bystro
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="High-performance Linux parallel download accelerator written in Rust (Tokio) & React"
+arch=('x86_64' 'aarch64')
+url="https://github.com/prestron/bystro"
+license=('MIT')
+depends=('sqlite' 'openssl' 'webkit2gtk-4.1')
+makedepends=('cargo' 'rust' 'nodejs' 'pnpm')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/prestron/bystro/archive/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  pnpm install
+  pnpm build
+  cd src-tauri
+  cargo build --release --locked
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 "src-tauri/target/release/bystro-desktop" "${pkgdir}/usr/bin/bystro"
+}

@@ -1,0 +1,11 @@
+Package: bystro
+Version: 2.0.0
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Prestron Systems <dev@prestron.org>
+Depends: libc6 (>= 2.31), libssl3 | libssl1.1, libsqlite3-0, webkit2gtk-4.1 | webkit2gtk-4.0
+Description: Bystro High-Performance Linux Parallel Download Accelerator
+ Bystro is a native multi-threaded download manager written in Rust (Tokio)
+ featuring dynamic HTTP byte slicing, embedded SQLite state engine,
+ and JSON-RPC browser extension interception.
