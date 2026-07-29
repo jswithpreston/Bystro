@@ -34,8 +34,11 @@ git clone https://github.com/jswithpreston/Bystro.git
 cd Bystro
 pnpm install
 
-# Start dev server (React + Tauri)
-pnpm tauri dev
+# Start dev server (Express + Vite)
+pnpm dev
+
+# For Tauri development (requires Tauri setup):
+# pnpm tauri dev
 ```
 
 ### Production Build

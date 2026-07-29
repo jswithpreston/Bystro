@@ -504,7 +504,14 @@ setInterval(() => {
     const speedFluctuation = (Math.random() * 0.15 - 0.05); // -5% to +10%
     const currentGlobalSpeed = Math.floor(maxAllowedSpeed * (1 + speedFluctuation));
 
-    item.speed = currentGlobalSpeed;
+    // Calculate actual speed from segments
+    let totalSpeed = 0;
+    item.segments.forEach((seg) => {
+      if (seg.status !== "completed") {
+        totalSpeed += seg.speed;
+      }
+    });
+    item.speed = totalSpeed > 0 ? totalSpeed : currentGlobalSpeed;
 
     // Distribute bytes among uncompleted segments
     const activeSegments = item.segments.filter((seg) => seg.status !== "completed");
