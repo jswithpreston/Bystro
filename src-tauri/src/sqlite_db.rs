@@ -5,8 +5,10 @@ use rusqlite::{params, Connection, Result as SqlResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use crate::segment_allocator::SegmentRange;
+use std::sync::{Arc, Mutex};
+use std::path::Path;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DbDownloadItem {
     pub id: String,
     pub name: String,
@@ -19,89 +21,118 @@ pub struct DbDownloadItem {
     pub connections_count: usize,
     pub created_at: String,
     pub completed_at: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub checksum: Option<String>,
+    pub checksum_type: Option<String>,
 }
 
 pub struct Database {
-    conn: Connection,
+    conn: Arc<Mutex<Connection>>,
 }
 
 impl Database {
     pub fn init(db_path: &str) -> SqlResult<Self> {
         let conn = Connection::open(db_path)?;
+        let conn = Arc::new(Mutex::new(conn));
 
-        // Execute table migrations
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS downloads (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                url TEXT NOT NULL,
-                total_size INTEGER NOT NULL,
-                downloaded_bytes INTEGER DEFAULT 0,
-                status TEXT DEFAULT 'idle',
-                priority TEXT DEFAULT 'medium',
-                category TEXT DEFAULT 'other',
-                connections_count INTEGER DEFAULT 16,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                completed_at DATETIME
-            )",
-            [],
+        // Run migrations
+        let db = Self { conn: conn.clone() };
+        db.run_migrations()?;
+
+        Ok(Self { conn })
+    }
+
+    fn run_migrations(&self) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+
+        // Create schema_version table if not exists
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_version (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            INSERT OR IGNORE INTO schema_version (version) VALUES (0);
+
+            PRAGMA journal_mode = WAL;
+            PRAGMA foreign_keys = ON;"
         )?;
 
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS segments (
-                download_id TEXT,
-                segment_id INTEGER,
-                start_byte INTEGER NOT NULL,
-                end_byte INTEGER NOT NULL,
-                downloaded INTEGER DEFAULT 0,
-                PRIMARY KEY (download_id, segment_id),
-                FOREIGN KEY (download_id) REFERENCES downloads(id) ON DELETE CASCADE
-            )",
+        // Get current version
+        let current_version: i32 = conn.query_row(
+            "SELECT MAX(version) FROM schema_version",
             [],
+            |row| row.get(0),
         )?;
 
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )",
-            [],
-        )?;
+        // Apply migrations
+        let migrations_dir = Path::new("src-tauri/migrations");
+        if migrations_dir.exists() {
+            let mut entries: Vec<_> = std::fs::read_dir(migrations_dir)?
+                .filter_map(|e| e.ok())
+                .collect();
+            entries.sort_by_key(|e| e.file_name());
 
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                message TEXT NOT NULL,
-                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-            )",
-            [],
-        )?;
+            for entry in entries {
+                let filename = entry.file_name().to_string_lossy().to_string();
+                if let Some(version_str) = filename.strip_suffix(".sql") {
+                    if let Ok(version) = version_str.parse::<i32>() {
+                        if version > current_version {
+                            let sql = std::fs::read_to_string(entry.path())?;
+                            conn.execute_batch(&sql)?;
+                            conn.execute(
+                                "INSERT INTO schema_version (version) VALUES (?1)",
+                                params![version],
+                            )?;
+                            tracing::info!("Applied migration v{}", version);
+                        }
+                    }
+                }
+            }
+        }
 
-        Ok(Database { conn })
+        Ok(())
     }
 
     pub fn insert_download(
-        &mut self,
+        &self,
         id: &str,
         name: &str,
         url: &str,
-        size: u64,
+        total_size: u64,
         category: &str,
         priority: &str,
         connections_count: usize,
     ) -> SqlResult<()> {
-        self.conn.execute(
-            "INSERT INTO downloads (id, name, url, total_size, category, priority, connections_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, name, url, size, category, priority, connections_count],
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO downloads (id, name, url, total_size, downloaded_bytes, status, priority, category, connections_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 'idle', ?5, ?6, ?7, ?8)",
+            params![id, name, url, total_size, priority, category, connections_count, now],
         )?;
         Ok(())
     }
 
-    pub fn insert_segments(&mut self, download_id: &str, segments: &[SegmentRange]) -> SqlResult<()> {
-        let tx = self.conn.transaction()?;
+    pub fn update_status(&self, id: &str, status: &str) -> SqlResult<()> {
+        let completed_at = if status == "completed" {
+            Some(chrono::Utc::now().to_rfc3339())
+        } else {
+            None
+        };
+        self.conn.lock().unwrap().execute(
+            "UPDATE downloads SET status = ?1, completed_at = ?2 WHERE id = ?3",
+            params![status, completed_at, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_segments(&self, download_id: &str, segments: &[SegmentRange]) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
         for seg in segments {
             tx.execute(
-                "INSERT OR REPLACE INTO segments (download_id, segment_id, start_byte, end_byte, downloaded) VALUES (?1, ?2, ?3, ?4, 0)",
+                "INSERT INTO segments (download_id, segment_id, start_byte, end_byte, downloaded, status)
+                 VALUES (?1, ?2, ?3, ?4, 0, 'idle')",
                 params![download_id, seg.id, seg.start_byte, seg.end_byte],
             )?;
         }
@@ -109,89 +140,153 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_segment_progress(&mut self, download_id: &str, segment_id: usize, downloaded: u64) -> SqlResult<()> {
-        self.conn.execute(
+    pub fn update_segment_progress(&self, download_id: &str, segment_id: usize, downloaded: u64) -> SqlResult<()> {
+        self.conn.lock().unwrap().execute(
             "UPDATE segments SET downloaded = ?1 WHERE download_id = ?2 AND segment_id = ?3",
             params![downloaded, download_id, segment_id],
         )?;
 
-        // Recalculate total downloaded bytes
-        self.conn.execute(
-            "UPDATE downloads SET downloaded_bytes = (SELECT SUM(downloaded) FROM segments WHERE download_id = ?1) WHERE id = ?1",
+        // Update total downloaded bytes
+        let total_downloaded: u64 = self.conn.lock().unwrap().query_row(
+            "SELECT COALESCE(SUM(downloaded), 0) FROM segments WHERE download_id = ?1",
             params![download_id],
+            |row| row.get(0),
+        )?;
+        self.conn.lock().unwrap().execute(
+            "UPDATE downloads SET downloaded_bytes = ?1 WHERE id = ?2",
+            params![total_downloaded, download_id],
         )?;
         Ok(())
     }
 
-    pub fn update_status(&mut self, id: &str, status: &str) -> SqlResult<()> {
-        if status == "completed" {
-            self.conn.execute(
-                "UPDATE downloads SET status = ?1, completed_at = CURRENT_TIMESTAMP WHERE id = ?2",
-                params![status, id],
-            )?;
-        } else {
-            self.conn.execute(
-                "UPDATE downloads SET status = ?1 WHERE id = ?2",
-                params![status, id],
-            )?;
-        }
-        Ok(())
-    }
-
-    pub fn delete_download(&mut self, id: &str) -> SqlResult<()> {
-        self.conn.execute("DELETE FROM segments WHERE download_id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
-        Ok(())
-    }
-
-    pub fn get_all_downloads(&self) -> SqlResult<Vec<Value>> {
-        let mut stmt = self.conn.prepare("SELECT id, name, url, total_size, downloaded_bytes, status, priority, category, connections_count, created_at, completed_at FROM downloads ORDER BY created_at DESC")?;
+    pub fn get_all_downloads(&self) -> SqlResult<Vec<DbDownloadItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, url, total_size, downloaded_bytes, status, priority, category, connections_count, created_at, completed_at, etag, last_modified, checksum, checksum_type
+             FROM downloads ORDER BY created_at DESC"
+        )?;
         let rows = stmt.query_map([], |row| {
-            Ok(json!({
-                "id": row.get::<_, String>(0)?,
-                "name": row.get::<_, String>(1)?,
-                "url": row.get::<_, String>(2)?,
-                "size": row.get::<_, u64>(3)?,
-                "downloaded": row.get::<_, u64>(4)?,
-                "status": row.get::<_, String>(5)?,
-                "priority": row.get::<_, String>(6)?,
-                "category": row.get::<_, String>(7)?,
-                "connectionsCount": row.get::<_, usize>(8)?,
-                "createdAt": row.get::<_, String>(9)?,
-                "completedAt": row.get::<_, Option<String>>(10)?,
-            }))
+            Ok(DbDownloadItem {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                url: row.get(2)?,
+                total_size: row.get(3)?,
+                downloaded_bytes: row.get(4)?,
+                status: row.get(5)?,
+                priority: row.get(6)?,
+                category: row.get(7)?,
+                connections_count: row.get(8)?,
+                created_at: row.get(9)?,
+                completed_at: row.get(10)?,
+                etag: row.get(11)?,
+                last_modified: row.get(12)?,
+                checksum: row.get(13)?,
+                checksum_type: row.get(14)?,
+            })
         })?;
-
-        let mut list = Vec::new();
+        let mut results = Vec::new();
         for r in rows {
-            list.push(r?);
+            results.push(r?);
         }
-        Ok(list)
+        Ok(results)
+    }
+
+    pub fn get_download(&self, id: &str) -> SqlResult<Option<DbDownloadItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, url, total_size, downloaded_bytes, status, priority, category, connections_count, created_at, completed_at, etag, last_modified, checksum, checksum_type
+             FROM downloads WHERE id = ?1"
+        )?;
+        let mut rows = stmt.query_map(params![id], |row| {
+            Ok(DbDownloadItem {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                url: row.get(2)?,
+                total_size: row.get(3)?,
+                downloaded_bytes: row.get(4)?,
+                status: row.get(5)?,
+                priority: row.get(6)?,
+                category: row.get(7)?,
+                connections_count: row.get(8)?,
+                created_at: row.get(9)?,
+                completed_at: row.get(10)?,
+                etag: row.get(11)?,
+                last_modified: row.get(12)?,
+                checksum: row.get(13)?,
+                checksum_type: row.get(14)?,
+            })
+        })?;
+        if let Some(row) = rows.next() {
+            Ok(Some(row?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn update_download_metadata(&self, id: &str, etag: Option<&str>, last_modified: Option<&str>) -> SqlResult<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE downloads SET etag = ?1, last_modified = ?2 WHERE id = ?3",
+            params![etag, last_modified, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_download_checksum(&self, id: &str, checksum: &str, checksum_type: &str) -> SqlResult<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE downloads SET checksum = ?1, checksum_type = ?2 WHERE id = ?3",
+            params![checksum, checksum_type, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_download(&self, id: &str) -> SqlResult<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     pub fn get_settings(&self) -> SqlResult<Value> {
-        Ok(json!({
-            "maxConnections": 16,
-            "globalSpeedLimit": 0,
-            "theme": "dark",
-            "clipboardMonitoring": true,
-            "tcpOptimization": true,
-            "saveDirectory": "/home/user/Downloads/Bystro"
-        }))
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut map = serde_json::Map::new();
+        for r in rows {
+            let (k, v) = r?;
+            map.insert(k, json!(v));
+        }
+        Ok(Value::Object(map))
     }
 
-    pub fn save_settings(&mut self, settings: &Value) -> SqlResult<()> {
-        self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?1)", params![settings.to_string()])?;
+    pub fn save_settings(&self, settings: &Value) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if let Value::Object(map) = settings {
+            for (k, v) in map {
+                let val_str = v.to_string();
+                tx.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                    params![k, val_str],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
-    pub fn log(&mut self, message: &str) -> SqlResult<()> {
-        self.conn.execute("INSERT INTO logs (message) VALUES (?1)", params![message])?;
+    pub fn log(&self, message: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO logs (message, created_at) VALUES (?1, ?2)",
+            params![message, now],
+        )?;
         Ok(())
     }
 
     pub fn get_recent_logs(&self, limit: usize) -> SqlResult<Vec<String>> {
-        let mut stmt = self.conn.prepare("SELECT message FROM logs ORDER BY id DESC LIMIT ?1")?;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT message FROM logs ORDER BY id DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit], |row| row.get(0))?;
         let mut logs = Vec::new();
         for r in rows {
@@ -210,7 +305,8 @@ impl Database {
             ));
         }
 
-        let mut stmt = self.conn.prepare(sql)?;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(sql)?;
         let column_count = stmt.column_count();
         let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
 

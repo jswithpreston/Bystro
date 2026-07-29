@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#00d4aa;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#007bff;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#grad)"/>
+  <text x="64" y="88" font-family="system-ui, sans-serif" font-size="56" font-weight="bold" fill="#0a0a1a" text-anchor="middle">B</text>
+  <rect x="24" y="96" width="80" height="8" rx="4" fill="#0a0a1a" opacity="0.3"/>
+  <rect x="24" y="96" width="40" height="8" rx="4" fill="#0a0a1a"/>
+</svg>

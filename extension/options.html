@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bystro Settings</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #eaeaea;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .container { max-width: 600px; margin: 0 auto; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    .subtitle { color: #888; margin-bottom: 24px; }
+    .section {
+      background: #222;
+      border: 1px solid #2a2a4a;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .section-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; color: #00d4aa; }
+    .setting {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 0;
+      border-bottom: 1px solid #2a2a4a;
+    }
+    .setting:last-child { border-bottom: none; }
+    .setting-info { display: flex; flex-direction: column; gap: 4px; }
+    .setting-title { font-size: 14px; font-weight: 500; }
+    .setting-desc { font-size: 12px; color: #888; }
+    .toggle {
+      position: relative;
+      width: 52px;
+      height: 28px;
+      background: #333;
+      border-radius: 14px;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .toggle.active { background: #00d4aa; }
+    .toggle::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      background: white;
+      border-radius: 50%;
+      transition: transform 0.2s;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+    .toggle.active::after { transform: translateX(24px); }
+    .input-group { display: flex; gap: 12px; flex-wrap: wrap; }
+    .input-group input, .input-group select {
+      padding: 8px 12px;
+      background: #1a1a2e;
+      border: 1px solid #3a3a5a;
+      border-radius: 6px;
+      color: #eaeaea;
+      font-size: 13px;
+      min-width: 140px;
+    }
+    .domain-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .domain-tag {
+      background: #2a2a4a;
+      border: 1px solid #3a3a5a;
+      border-radius: 20px;
+      padding: 4px 12px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .domain-tag button {
+      background: none;
+      border: none;
+      color: #ff4444;
+      cursor: pointer;
+      padding: 0;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .btn {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #00d4aa, #007bff);
+      color: #0a0a1a;
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-secondary {
+      background: transparent;
+      border: 1px solid #3a3a5a;
+      color: #aaa;
+    }
+    .btn-secondary:hover { border-color: #555; color: #ddd; }
+    .btn-danger {
+      background: transparent;
+      border: 1px solid #ff4444;
+      color: #ff4444;
+    }
+    .btn-danger:hover { background: rgba(255,68,68,0.1); }
+    .actions { display: flex; gap: 12px; margin-top: 20px; justify-content: flex-end; }
+    .info-box {
+      background: rgba(0, 212, 170, 0.1);
+      border: 1px solid rgba(0, 212, 170, 0.3);
+      border-radius: 8px;
+      padding: 16px;
+      margin-top: 20px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .info-box code {
+      background: rgba(0,0,0,0.3);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Bystro Settings</h1>
+    <p class="subtitle">Configure download acceleration behavior</p>
+
+    <div class="section">
+      <div class="section-title">General</div>
+      <div class="setting">
+        <div class="setting-info">
+          <span class="setting-title">Auto-intercept downloads</span>
+          <span class="setting-desc">Automatically send all downloads to Bystro for acceleration</span>
+        </div>
+        <button id="toggle-auto" class="toggle" aria-label="Auto-intercept"></button>
+      </div>
+      <div class="setting">
+        <div class="setting-info">
+          <span class="setting-title">Minimum file size</span>
+          <span class="setting-desc">Only accelerate files larger than this threshold</span>
+        </div>
+        <select id="min-size" class="input-group">
+          <option value="0">All files (0 bytes)</option>
+          <option value="1048576">1 MB</option>
+          <option value="10485760">10 MB</option>
+          <option value="104857600">100 MB</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Disabled Domains</div>
+      <p style="font-size: 13px; color: #888; margin-bottom: 12px;">Add domains where Bystro should not intercept downloads</p>
+      <div class="input-group">
+        <input type="text" id="domain-input" placeholder="example.com" style="flex: 1;">
+        <button id="add-domain" class="btn btn-primary">Add</button>
+      </div>
+      <div id="domain-list" class="domain-list"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Advanced</div>
+      <div class="setting">
+        <div class="setting-info">
+          <span class="setting-title">Bystro daemon URL</span>
+          <span class="setting-desc">Local JSON-RPC endpoint (advanced users only)</span>
+        </div>
+        <input type="text" id="rpc-url" value="http://127.0.0.1:18442" class="input-group" style="width: 280px;" readonly>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="reset-settings" class="btn btn-danger">Reset to Defaults</button>
+      <button id="save-settings" class="btn btn-primary">Save Settings</button>
+    </div>
+
+    <div class="info-box">
+      <strong>How it works:</strong> When you click a download link, Bystro intercepts it and splits the file into multiple parallel connections to maximize download speed. The extension communicates with the Bystro desktop app running locally on <code>http://127.0.0.1:18442</code>.
+    </div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
