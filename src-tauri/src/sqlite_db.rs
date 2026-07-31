@@ -66,26 +66,28 @@ impl Database {
         )?;
 
         // Apply migrations
-        let migrations_dir = Path::new("src-tauri/migrations");
-        if migrations_dir.exists() {
-            let mut entries: Vec<_> = std::fs::read_dir(migrations_dir)?
-                .filter_map(|e| e.ok())
-                .collect();
-            entries.sort_by_key(|e| e.file_name());
+        let mut entries: Vec<_> = std::fs::read_dir("src-tauri/migrations")?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
 
-            for entry in entries {
-                let filename = entry.file_name().to_string_lossy().to_string();
-                if let Some(version_str) = filename.strip_suffix(".sql") {
-                    if let Ok(version) = version_str.parse::<i32>() {
-                        if version > current_version {
-                            let sql = std::fs::read_to_string(entry.path())?;
-                            conn.execute_batch(&sql)?;
-                            conn.execute(
-                                "INSERT INTO schema_version (version) VALUES (?1)",
-                                params![version],
-                            )?;
-                            tracing::info!("Applied migration v{}", version);
-                        }
+        for entry in entries {
+            let filename = entry.file_name().to_string_lossy().to_string();
+            if let Some(version_str) = filename.strip_suffix(".sql") {
+                if let Ok(version) = version_str.parse::<i32>() {
+                    if version > current_version {
+                        let sql = std::fs::read_to_string(entry.path())?;
+                        conn.execute_batch(&sql)?;
+                        conn.execute(
+                            "INSERT INTO schema_version (version) VALUES (?1)",
+                            params![version],
+                        )?;
+                        tracing::info!("Applied migration v{}", version);
+                        conn.execute(
+                            "INSERT INTO schema_version (version) VALUES (?1)",
+                            params![version],
+                        )?;
+                        tracing::info!("Applied migration v{}", version);
                     }
                 }
             }
@@ -293,44 +295,5 @@ impl Database {
             logs.push(r?);
         }
         Ok(logs)
-    }
-
-    pub fn execute_raw_query(&self, sql: &str) -> SqlResult<Vec<Value>> {
-        // Only allow SELECT statements for safety
-        let trimmed = sql.trim().to_uppercase();
-        if !trimmed.starts_with("SELECT") && !trimmed.starts_with("WITH") {
-            return Err(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-                Some("Only SELECT queries are allowed".to_string())
-            ));
-        }
-
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(sql)?;
-        let column_count = stmt.column_count();
-        let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-
-        let rows = stmt.query_map([], |row| {
-            let mut map = serde_json::Map::new();
-            for i in 0..column_count {
-                let col = &column_names[i];
-                let val: Value = match row.get_ref(i) {
-                    Ok(rusqlite::types::ValueRef::Null) => Value::Null,
-                    Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
-                    Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
-                    Ok(rusqlite::types::ValueRef::Text(s)) => json!(String::from_utf8_lossy(s)),
-                    Ok(rusqlite::types::ValueRef::Blob(b)) => json!(format!("<blob {} bytes>", b.len())),
-                    Err(_) => Value::Null,
-                };
-                map.insert(col.clone(), val);
-            }
-            Ok(Value::Object(map))
-        })?;
-
-        let mut results = Vec::new();
-        for r in rows {
-            results.push(r?);
-        }
-        Ok(results)
     }
 }

@@ -47,7 +47,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::resume_download,
             commands::delete_download,
             commands::get_state,
-            commands::run_sqlite_query,
             commands::save_settings
         ])
         .run(tauri::generate_context!())

@@ -11,6 +11,68 @@ const app = express();
 const PORT = 3000;
 const DATA_FILE = path.join(process.cwd(), "downloads.json");
 
+// Helper function to validate URL for SSRF protection
+function isAllowedUrl(urlString: string): boolean {
+  try {
+    const url = new URL(urlString);
+
+    // Only allow HTTP and HTTPS protocols
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return false;
+    }
+
+    const hostname = url.hostname.toLowerCase();
+
+    // localhost and loopback
+    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") {
+      return false;
+    }
+
+    // Check for IPv4 private ranges
+    const ipv4Regex = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+    const ipv4Match = hostname.match(ipv4Regex);
+    if (ipv4Match) {
+      const [, a, b, c, d] = ipv4Match.map(Number);
+      if (a === 10) return false; // 10.0.0.0/8
+      if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12
+      if (a === 192 && b === 168) return false; // 192.168.0.0/16
+      if (a === 127) return false; // 127.0.0.0/8
+    }
+
+    // Check for IPv6 link-local (fe80::/10)
+    if (hostname.startsWith("fe80:")) {
+      return false;
+    }
+
+    // Hostname passes all checks
+    return true;
+  } catch (e) {
+    // Invalid URL
+    return false;
+  }
+}
+
+// Security middleware
+app.use((req, res, next) => {
+  // Security headers
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-XSS-Protection", "1; mode=block");
+  res.setHeader(
+    "Strict-Transport-Security",
+    "max-age=31536000; includeSubDomains"
+  );
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
+  );
+
+  // Remove powered-by header
+  res.removeHeader("X-Powered-By");
+
+  next();
+});
+
 // Define download interface
 interface DownloadSegment {
   id: number;
@@ -137,8 +199,8 @@ const defaultState: DBState = {
           start: i * segSize,
           end: i === 3 ? 14200000 : (i + 1) * segSize - 1,
           downloaded: segSize,
-          status: "completed",
           speed: 0,
+          status: "completed",
         };
       }),
       notes: "Local SQLite optimization manual used for core engine designs.",
@@ -211,6 +273,11 @@ app.post("/api/fetch-meta", async (req, res) => {
   const { url } = req.body;
   if (!url) {
     return res.status(400).json({ error: "URL is required" });
+  }
+
+  // SSRF protection: validate URL
+  if (!isAllowedUrl(url)) {
+    return res.status(400).json({ error: "Invalid URL: only public HTTP/HTTPS URLs are allowed" });
   }
 
   addLog(`Detecting download headers for URL: ${url}`);
@@ -310,8 +377,8 @@ app.post("/api/downloads", (req, res) => {
     const end = i === numSegments - 1 ? size : (i + 1) * segSize - 1;
     segments.push({
       id: i,
-      start,
-      end,
+      start: start,
+      end: end,
       downloaded: 0,
       speed: 0,
       status: "idle",
@@ -522,8 +589,8 @@ setInterval(() => {
       item.status = "completed";
       item.speed = 0;
       item.eta = 0;
-      item.completedAt = new Date().toISOString();
-      state.logs.unshift(`[${new Date().toISOString()}] Completed download of: ${item.name}. Reassembling ${item.connectionsCount} segments safely.`);
+      const logMessage = `Completed download of: ${item.name}. Reassembling ${item.connectionsCount} segments safely.`;
+      addLog(logMessage);
       return;
     }
 
@@ -562,9 +629,8 @@ setInterval(() => {
       item.downloaded = item.size;
       item.status = "completed";
       item.speed = 0;
-      item.eta = 0;
-      item.completedAt = new Date().toISOString();
-      state.logs.unshift(`[${new Date().toISOString()}] Bystro Engine successfully compiled, checked, and saved: ${item.name}`);
+      const logMessage = `Bystro Engine successfully compiled, checked, and saved: ${item.name}`;
+      addLog(logMessage);
     } else {
       // Calculate ETA
       const remainingBytes = item.size - item.downloaded;

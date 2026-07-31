@@ -74,10 +74,6 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, 
 }
 
 #[tauri::command]
-pub async fn run_sqlite_query(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
-    let db = state.db.lock().await;
-    db.execute_raw_query(&query).map_err(|e| e.to_string())
-}
 
 #[tauri::command]
 pub async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) -> Result<(), String> {
