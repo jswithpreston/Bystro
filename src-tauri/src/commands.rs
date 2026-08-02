@@ -3,8 +3,10 @@
 
 use tauri::State;
 use serde::{Deserialize, Serialize};
-use crate::AppState;
+use crate::state::AppState;
 use crate::download_engine::DownloadTask;
+use crate::sqlite_db::Database;
+use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateDownloadReq {
@@ -22,7 +24,7 @@ pub async fn add_download(
     req: CreateDownloadReq,
 ) -> Result<String, String> {
     let mut db = state.db.lock().await;
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
 
     db.insert_download(&id, &req.name, &req.url, req.size, &req.category, &req.priority, req.connections_count)
         .map_err(|e| e.to_string())?;
@@ -72,8 +74,6 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, 
         "logs": logs
     }))
 }
-
-#[tauri::command]
 
 #[tauri::command]
 pub async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) -> Result<(), String> {

@@ -7,15 +7,13 @@ mod tcp_worker;
 mod sqlite_db;
 mod rpc_daemon;
 mod commands;
+mod state;
 
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use sqlite_db::Database;
 use rpc_daemon::start_rpc_server;
-
-pub struct AppState {
-    pub db: Arc<Mutex<Database>>,
-}
+use state::AppState;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

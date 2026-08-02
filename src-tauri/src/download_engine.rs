@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 use anyhow::{Result, anyhow, Context};
 use reqwest::header::{HeaderValue, RANGE, ETAG, LAST_MODIFIED};
 use tokio::fs::{File, OpenOptions};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::sqlite_db::Database;
 use crate::segment_allocator::SegmentAllocator;
 use crate::tcp_worker::TcpWorker;
