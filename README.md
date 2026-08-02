@@ -135,6 +135,6 @@ Extension source: `./extension/` (Manifest V3)
 
 ## 📄 License
 
-MIT License — Copyright (c) 2026 Preston Cash / Prestron Systems
+MIT License — Copyright (c) 2026 Preston Munu / Prestron Systems
 
 See [LICENSE](LICENSE) for full text.
