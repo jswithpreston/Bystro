@@ -21,7 +21,7 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 
 ### Prerequisites
 - **Rust** 1.75+ (`rustup`)
-- **Node.js** 18+ and **pnpm** 9+
+- **Node.js** 18+ and **npm** 10+
 - Linux: `pkg-config libssl-dev libsqlite3-dev libwebkit2gtk-4.1-dev` (or distro equivalents)
 - Windows: Visual Studio Build Tools + WebView2 Runtime
 - macOS: Xcode Command Line Tools
@@ -30,22 +30,22 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 
 ```bash
 # Clone and install
-git clone https://github.com/jswithpreston/Bystro.git
+git clone https://github.com/prestron/bystro.git
 cd Bystro
-pnpm install
+npm install
 
 # Start dev server (Express + Vite)
-pnpm dev
+npm run dev
 
 # For Tauri development (requires Tauri setup):
-# pnpm tauri dev
+# npm run tauri dev
 ```
 
 ### Production Build
 
 ```bash
 # Build frontend + Rust binary
-pnpm tauri build
+npm run tauri build
 
 # Output: src-tauri/target/release/bystro (or .exe/.app)
 ```
@@ -129,7 +129,7 @@ Extension source: `./extension/` (Manifest V3)
 3. Commit changes (`git commit -m 'feat: add amazing feature'`)
 4. Push and open a Pull Request
 
-**Code style:** `cargo fmt && pnpm lint` before committing.
+**Code style:** `cargo fmt && npm run lint` before committing.
 
 ---
 

@@ -28,6 +28,9 @@ pub struct DbDownloadItem {
     pub checksum_type: Option<String>,
 }
 
+/// Migrations are embedded at compile time so installed packages can create the schema.
+const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("../migrations/001_initial.sql"))];
+
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
 }
@@ -66,40 +69,17 @@ impl Database {
             |row| row.get(0),
         )?;
 
-        // Apply migrations
-        let mut entries: Vec<_> = match std::fs::read_dir("src-tauri/migrations") {
-            Ok(entries) => entries.filter_map(|e| e.ok()).collect(),
-            Err(e) => {
-                // If migrations directory doesn't exist, that's OK
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    return Ok(());
-                }
-                tracing::error!("Failed to read migrations directory: {}", e);
-                return Ok(());
-            }
-        };
-        entries.sort_by_key(|e| e.file_name());
-
-        for entry in entries {
-            let filename = entry.file_name().to_string_lossy().to_string();
-            if let Some(version_str) = filename.strip_suffix(".sql") {
-                if let Ok(version) = version_str.parse::<i32>() {
-                    if version > current_version {
-                        let sql = match std::fs::read_to_string(entry.path()) {
-                            Ok(sql) => sql,
-                            Err(e) => {
-                                tracing::error!("Failed to read migration SQL file: {}", e);
-                                continue; // skip this migration
-                            }
-                        };
-                        conn.execute_batch(&sql)?;
-                        conn.execute(
-                            "INSERT INTO schema_version (version) VALUES (?1)",
-                            params![version],
-                        )?;
-                        tracing::info!("Applied migration v{}", version);
-                    }
-                }
+        // Apply embedded migrations, each in its own transaction
+        for (version, sql) in MIGRATIONS {
+            if *version > current_version {
+                let tx = conn.transaction()?;
+                tx.execute_batch(sql)?;
+                tx.execute(
+                    "INSERT INTO schema_version (version) VALUES (?1)",
+                    params![version],
+                )?;
+                tx.commit()?;
+                tracing::info!("Applied migration v{}", version);
             }
         }
 
@@ -305,5 +285,21 @@ impl Database {
             logs.push(r?);
         }
         Ok(logs)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_apply_on_empty_db_and_are_idempotent() {
+        let path = std::env::temp_dir().join(format!("bystro-test-{}.db", uuid::Uuid::new_v4()));
+        let p = path.to_str().unwrap();
+        let db = Database::init(p).expect("first init");
+        drop(db);
+        let db = Database::init(p).expect("second init");
+        db.insert_download("a", "f.bin", "https://x/f", 10, "other", "normal", 4)
+            .expect("downloads table exists");
+        let _ = std::fs::remove_file(&path);
     }
 }

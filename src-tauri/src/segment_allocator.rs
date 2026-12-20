@@ -10,39 +10,104 @@ pub struct SegmentRange {
     pub end_byte: u64,
 }
 
+/// Hard upper bound on parallel connections per download.
+pub const MAX_CONNECTIONS: usize = 32;
+/// Files are never split into segments smaller than this (except the remainder).
+pub const MIN_SEGMENT_SIZE: u64 = 1024 * 1024;
+
 pub struct SegmentAllocator;
 
 impl SegmentAllocator {
+    /// Split `[0, total_size)` into contiguous, non-overlapping inclusive byte ranges.
+    ///
+    /// The requested `count` is clamped to `1..=MAX_CONNECTIONS` and further reduced so
+    /// that every segment is at least `MIN_SEGMENT_SIZE` bytes. A `total_size` of 0
+    /// yields a single placeholder segment.
     pub fn divide_range(total_size: u64, count: usize) -> Vec<SegmentRange> {
-        if count == 0 || total_size == 0 {
-            return vec![SegmentRange {
-                id: 0,
-                start_byte: 0,
-                end_byte: total_size.saturating_sub(1),
-            }];
+        if total_size == 0 {
+            return vec![SegmentRange { id: 0, start_byte: 0, end_byte: 0 }];
         }
 
-        let chunk_size = total_size.div_ceil(count as u64);
-        let mut segments = Vec::with_capacity(count);
+        let by_size = (total_size / MIN_SEGMENT_SIZE).max(1);
+        let count = (count.clamp(1, MAX_CONNECTIONS) as u64).min(by_size);
 
+        let base = total_size / count;
+        let rem = total_size % count;
+        let mut segments = Vec::with_capacity(count as usize);
+        let mut start = 0u64;
         for i in 0..count {
-            let start_byte = (i as u64) * chunk_size;
-            let end_byte = if i == count - 1 {
-                total_size.saturating_sub(1)
-            } else {
-                ((i as u64) + 1) * chunk_size - 1
-            };
-
-            // Ensure we don't exceed total_size
-            let end_byte = end_byte.min(total_size.saturating_sub(1));
-
+            let len = base + u64::from(i < rem);
             segments.push(SegmentRange {
-                id: i,
-                start_byte,
-                end_byte,
+                id: i as usize,
+                start_byte: start,
+                end_byte: start + len - 1,
             });
+            start += len;
         }
-
         segments
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_covers(total: u64, segs: &[SegmentRange]) {
+        assert!(!segs.is_empty());
+        assert_eq!(segs[0].start_byte, 0);
+        assert_eq!(segs.last().unwrap().end_byte, total - 1);
+        for (i, s) in segs.iter().enumerate() {
+            assert_eq!(s.id, i);
+            assert!(s.start_byte <= s.end_byte, "invalid range {s:?}");
+            if i > 0 {
+                assert_eq!(s.start_byte, segs[i - 1].end_byte + 1, "gap/overlap at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_file_many_connections_has_no_invalid_ranges() {
+        let segs = SegmentAllocator::divide_range(100, 16);
+        assert_covers(100, &segs);
+    }
+
+    #[test]
+    fn tiny_sizes() {
+        for total in [1u64, 2, 3, 15, 16, 17] {
+            assert_covers(total, &SegmentAllocator::divide_range(total, 16));
+        }
+    }
+
+    #[test]
+    fn zero_size_is_single_segment() {
+        assert_eq!(SegmentAllocator::divide_range(0, 8).len(), 1);
+    }
+
+    #[test]
+    fn zero_count_is_treated_as_one() {
+        let segs = SegmentAllocator::divide_range(5_000_000, 0);
+        assert_eq!(segs.len(), 1);
+        assert_covers(5_000_000, &segs);
+    }
+
+    #[test]
+    fn count_is_capped_at_max() {
+        let segs = SegmentAllocator::divide_range(10 * 1024 * 1024 * 1024, 10_000);
+        assert_eq!(segs.len(), MAX_CONNECTIONS);
+        assert_covers(10 * 1024 * 1024 * 1024, &segs);
+    }
+
+    #[test]
+    fn respects_min_segment_size() {
+        let total = 3 * MIN_SEGMENT_SIZE + 10;
+        let segs = SegmentAllocator::divide_range(total, 16);
+        assert_eq!(segs.len(), 3);
+        assert_covers(total, &segs);
+    }
+
+    #[test]
+    fn exact_multiples_and_huge_sizes() {
+        assert_covers(32 * MIN_SEGMENT_SIZE, &SegmentAllocator::divide_range(32 * MIN_SEGMENT_SIZE, 8));
+        assert_covers(u64::MAX, &SegmentAllocator::divide_range(u64::MAX, 32));
     }
 }
