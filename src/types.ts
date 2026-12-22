@@ -22,8 +22,8 @@ export interface DownloadItem {
   segments: DownloadSegment[];
   createdAt: string;
   completedAt: string | null;
-  isSimulated: boolean;
-  notes?: string;
+  error?: string | null;
+  finalPath?: string | null;
 }
 
 export interface AppSettings {

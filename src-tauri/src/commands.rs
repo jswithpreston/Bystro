@@ -1,5 +1,7 @@
 // Tauri IPC commands. Every argument is validated here; the webview is not trusted.
 
+use crate::dto::{build_dtos, db_priority, AppSettings};
+use crate::meta::{self, Meta};
 use crate::security::{clamp_connections, name_from_url, sanitize_filename, validate_url};
 use crate::sqlite_db::NewDownload;
 use crate::state::AppState;
@@ -27,13 +29,11 @@ fn default_category() -> String {
     "other".into()
 }
 fn default_priority() -> String {
-    "normal".into()
+    "medium".into()
 }
 fn default_connections() -> usize {
     16
 }
-
-const PRIORITIES: &[&str] = &["low", "normal", "high"];
 
 #[tauri::command]
 pub async fn add_download(
@@ -46,11 +46,7 @@ pub async fn add_download(
     } else {
         sanitize_filename(&req.name)
     };
-    let priority = if PRIORITIES.contains(&req.priority.as_str()) {
-        req.priority.as_str()
-    } else {
-        "normal"
-    };
+    let priority = db_priority(&req.priority);
     let category: String = req
         .category
         .chars()
@@ -97,8 +93,13 @@ pub async fn delete_download(state: State<'_, AppState>, id: String) -> Result<(
 
 #[tauri::command]
 pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let downloads = state.db.get_all_downloads().map_err(|e| e.to_string())?;
-    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
+    let rows = state.db.get_all_downloads().map_err(|e| e.to_string())?;
+    let segs = state.db.get_all_segments().map_err(|e| e.to_string())?;
+    let downloads = {
+        let t = state.speeds.lock().unwrap_or_else(|e| e.into_inner());
+        build_dtos(rows, &segs, &t)
+    };
+    let settings = state.manager.settings();
     let logs = state.db.get_recent_logs(50).map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "downloads": downloads, "settings": settings, "logs": logs }))
 }
@@ -106,12 +107,31 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, 
 #[tauri::command]
 pub async fn save_settings(
     state: State<'_, AppState>,
-    settings: serde_json::Value,
-) -> Result<(), String> {
-    if !settings.is_object() {
-        return Err("settings must be an object".into());
-    }
-    state.db.save_settings(&settings).map_err(|e| e.to_string())
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    settings.validate()?;
+    state
+        .db
+        .save_app_settings(&settings)
+        .map_err(|e| e.to_string())?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub async fn fetch_meta(url: String) -> Result<Meta, String> {
+    meta::fetch_meta(&url).await
+}
+
+#[tauri::command]
+pub async fn clear_completed(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_completed().map_err(|e| e.to_string())
+}
+
+/// The AI organizer used to live in the demo Express server. Until an in-app, user-supplied
+/// key flow exists (roadmap 0.2) we say so plainly instead of failing obscurely.
+#[tauri::command]
+pub async fn ai_organize(_prompt: String) -> Result<String, String> {
+    Err("The AI Organizer is not configured yet: it needs a Gemini API key supplied in Settings, which is not implemented.".into())
 }
 
 /// Token the browser extension must send as `Authorization: Bearer <token>`.

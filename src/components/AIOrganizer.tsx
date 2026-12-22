@@ -1,3 +1,4 @@
+import * as api from "../api";
 import React, { useState, useRef, useEffect } from "react";
 import { Sparkles, Send, Terminal, Loader2, Bot, User, Trash2 } from "lucide-react";
 
@@ -7,6 +8,14 @@ interface Message {
   text: string;
   timestamp: string;
 }
+
+const escapeHtml = (t: string): string =>
+  t
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
 export function AIOrganizer() {
   const [messages, setMessages] = useState<Message[]>([
@@ -43,23 +52,14 @@ export function AIOrganizer() {
     setIsLoading(true);
 
     try {
-      const response = await fetch("/api/ai/organize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: userText }),
-      });
-
-      const data = await response.json();
-      if (data.error) {
-        throw new Error(data.error);
-      }
+      const text = await api.aiOrganize(userText);
 
       setMessages((prev) => [
         ...prev,
         {
           id: "ai-" + Date.now(),
           sender: "ai",
-          text: data.text || "No response received.",
+          text: text || "No response received.",
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -69,7 +69,7 @@ export function AIOrganizer() {
         {
           id: "err-" + Date.now(),
           sender: "ai",
-          text: `⚠️ **Operation Failed**: ${err.message || "Failed to contact Gemini engine. Check your secrets settings."}`,
+          text: `⚠️ **Operation Failed**: ${api.errorMessage(err)}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -125,7 +125,8 @@ export function AIOrganizer() {
       }
 
       // Check for inline code
-      let formattedLine = line;
+      // Model output is untrusted: escape HTML first, then apply our own formatting tags.
+      let formattedLine = escapeHtml(line);
       // Bold text formatting
       formattedLine = formattedLine.replace(/\*\*(.*?)\*\*/g, '<strong class="text-emerald-400 font-semibold">$1</strong>');
       // Inline code

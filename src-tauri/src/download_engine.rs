@@ -6,7 +6,10 @@ use crate::segment_allocator::{SegmentAllocator, SegmentRange};
 use crate::sqlite_db::Database;
 use crate::tcp_worker::{parse_content_range, TcpWorker, WorkerEnd};
 use anyhow::{anyhow, Context, Result};
-use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE};
+use reqwest::header::{
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    LAST_MODIFIED, RANGE,
+};
 use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -37,6 +40,8 @@ pub struct Probe {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub final_url: String,
+    pub content_disposition: Option<String>,
+    pub content_type: Option<String>,
 }
 
 fn header_string(res: &reqwest::Response, name: reqwest::header::HeaderName) -> Option<String> {
@@ -62,6 +67,8 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
                 .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
             p.etag = header_string(&res, ETAG);
             p.last_modified = header_string(&res, LAST_MODIFIED);
+            p.content_disposition = header_string(&res, CONTENT_DISPOSITION);
+            p.content_type = header_string(&res, CONTENT_TYPE);
             if p.size.is_some() && p.accept_ranges {
                 return Ok(p);
             }
@@ -96,6 +103,10 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
     p.last_modified = p
         .last_modified
         .or_else(|| header_string(&res, LAST_MODIFIED));
+    p.content_disposition = p
+        .content_disposition
+        .or_else(|| header_string(&res, CONTENT_DISPOSITION));
+    p.content_type = p.content_type.or_else(|| header_string(&res, CONTENT_TYPE));
     // dropping `res` closes the connection without reading the body
     Ok(p)
 }
@@ -346,8 +357,7 @@ mod tests {
             size,
             accept_ranges: ranges,
             etag: etag.map(str::to_string),
-            last_modified: None,
-            final_url: String::new(),
+            ..Probe::default()
         }
     }
 

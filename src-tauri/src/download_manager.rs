@@ -1,6 +1,7 @@
 // Owns the set of running download tasks so pause / resume / delete actually control workers.
 
 use crate::download_engine::{DownloadTask, Outcome};
+use crate::dto::AppSettings;
 use crate::sqlite_db::Database;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,6 +28,14 @@ impl DownloadManager {
 
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn default_settings(&self) -> AppSettings {
+        AppSettings::defaults(self.save_dir.to_string_lossy().into_owned())
+    }
+
+    pub fn settings(&self) -> AppSettings {
+        self.db.get_app_settings(self.default_settings())
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -57,7 +66,7 @@ impl DownloadManager {
             id: id.to_string(),
             connections_count: row.connections_count,
             temp_dir: (*self.temp_dir).clone(),
-            save_dir: (*self.save_dir).clone(),
+            save_dir: self.effective_save_dir(),
         };
         let this = self.clone();
         let id = id.to_string();
@@ -77,6 +86,15 @@ impl DownloadManager {
             this.running().remove(&id);
         });
         Ok(())
+    }
+
+    fn effective_save_dir(&self) -> PathBuf {
+        let configured = PathBuf::from(self.settings().save_directory);
+        if configured.is_absolute() {
+            configured
+        } else {
+            (*self.save_dir).clone()
+        }
     }
 
     /// Stop the workers (progress is persisted by them) and mark the row paused.

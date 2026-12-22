@@ -6,7 +6,8 @@
 use crate::segment_allocator::SegmentRange;
 use rusqlite::{params, Connection, Result as SqlResult, Row};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use crate::dto::AppSettings;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Migrations are embedded at compile time so installed packages can create the schema.
@@ -45,6 +46,7 @@ pub struct DbSegment {
     pub start_byte: u64,
     pub end_byte: u64,
     pub downloaded: u64,
+    pub status: String,
 }
 
 pub struct NewDownload<'a> {
@@ -222,7 +224,7 @@ impl Database {
     pub fn get_segments(&self, download_id: &str) -> SqlResult<Vec<DbSegment>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT segment_id, start_byte, end_byte, downloaded FROM segments
+            "SELECT segment_id, start_byte, end_byte, downloaded, status FROM segments
              WHERE download_id = ?1 ORDER BY segment_id",
         )?;
         let rows = stmt.query_map(params![download_id], |r| {
@@ -231,9 +233,42 @@ impl Database {
                 start_byte: r.get(1)?,
                 end_byte: r.get(2)?,
                 downloaded: r.get(3)?,
+                status: r.get(4)?,
             })
         })?;
         rows.collect()
+    }
+
+    pub fn get_all_segments(&self) -> SqlResult<HashMap<String, Vec<DbSegment>>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT download_id, segment_id, start_byte, end_byte, downloaded, status
+             FROM segments ORDER BY download_id, segment_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                DbSegment {
+                    segment_id: r.get(1)?,
+                    start_byte: r.get(2)?,
+                    end_byte: r.get(3)?,
+                    downloaded: r.get(4)?,
+                    status: r.get(5)?,
+                },
+            ))
+        })?;
+        let mut map: HashMap<String, Vec<DbSegment>> = HashMap::new();
+        for row in rows {
+            let (id, seg) = row?;
+            map.entry(id).or_default().push(seg);
+        }
+        Ok(map)
+    }
+
+    /// Remove finished downloads from the list (files on disk are left alone).
+    pub fn clear_completed(&self) -> SqlResult<usize> {
+        self.conn()
+            .execute("DELETE FROM downloads WHERE status = 'completed'", [])
     }
 
     /// Record segment progress and refresh the parent total in a single transaction.
@@ -291,32 +326,23 @@ impl Database {
         )
     }
 
-    pub fn get_settings(&self) -> SqlResult<Value> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut map = serde_json::Map::new();
-        for r in rows {
-            let (k, v) = r?;
-            map.insert(k, json!(v));
-        }
-        Ok(Value::Object(map))
+    /// Typed settings are stored as one JSON document under the key `app`.
+    /// Missing or unreadable settings fall back to `defaults`.
+    pub fn get_app_settings(&self, defaults: AppSettings) -> AppSettings {
+        let raw: Option<String> = self
+            .conn()
+            .query_row("SELECT value FROM settings WHERE key = 'app'", [], |r| r.get(0))
+            .ok();
+        raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(defaults)
     }
 
-    pub fn save_settings(&self, settings: &Value) -> SqlResult<()> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        if let Value::Object(map) = settings {
-            for (k, v) in map {
-                tx.execute(
-                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-                    params![k, v.to_string()],
-                )?;
-            }
-        }
-        tx.commit()
+    pub fn save_app_settings(&self, settings: &AppSettings) -> SqlResult<()> {
+        let json = serde_json::to_string(settings).expect("settings serialize");
+        self.conn().execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?1)",
+            params![json],
+        )?;
+        Ok(())
     }
 
     pub fn log(&self, message: &str) -> SqlResult<()> {
@@ -405,6 +431,29 @@ mod tests {
         db.set_failed("a", "boom").unwrap();
         let d = db.get_download("a").unwrap().unwrap();
         assert_eq!((d.status.as_str(), d.error.as_deref()), ("failed", Some("boom")));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn settings_round_trip_and_fall_back_to_defaults() {
+        let (db, path) = temp_db();
+        let defaults = AppSettings::defaults("/tmp/d".into());
+        assert_eq!(db.get_app_settings(defaults.clone()), defaults);
+        let custom = AppSettings { max_connections: 8, theme: "light".into(), ..defaults.clone() };
+        db.save_app_settings(&custom).unwrap();
+        assert_eq!(db.get_app_settings(defaults), custom);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn clear_completed_only_removes_completed() {
+        let (db, path) = temp_db();
+        db.insert_download(&new_dl("a")).unwrap();
+        db.insert_download(&new_dl("b")).unwrap();
+        db.set_completed("a", "/x", "h").unwrap();
+        assert_eq!(db.clear_completed().unwrap(), 1);
+        assert!(db.get_download("a").unwrap().is_none());
+        assert!(db.get_download("b").unwrap().is_some());
         let _ = std::fs::remove_file(&path);
     }
 

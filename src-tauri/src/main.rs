@@ -3,12 +3,14 @@
 
 use bystro_desktop::{
     commands,
+    dto::SpeedTracker,
+    progress,
     download_manager::DownloadManager,
     rpc_daemon::{self, RpcContext},
     sqlite_db::Database,
     state::AppState,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 const RPC_ADDR: &str = "127.0.0.1:18442";
@@ -57,10 +59,18 @@ fn main() {
                 }
             });
 
+            let speeds = Arc::new(Mutex::new(SpeedTracker::default()));
+            tauri::async_runtime::spawn(progress::run_emitter(
+                app.handle().clone(),
+                db.clone(),
+                Arc::clone(&speeds),
+            ));
+
             app.manage(AppState {
                 db,
                 manager,
                 rpc_token: token,
+                speeds,
             });
             Ok(())
         })
@@ -71,7 +81,10 @@ fn main() {
             commands::delete_download,
             commands::get_state,
             commands::save_settings,
-            commands::get_rpc_token
+            commands::get_rpc_token,
+            commands::fetch_meta,
+            commands::clear_completed,
+            commands::ai_organize
         ])
         .run(tauri::generate_context!());
 

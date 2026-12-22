@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import * as api from "./api";
 import { DownloadItem, AppSettings, DBState } from "./types";
 import { SegmentVisualizer } from "./components/SegmentVisualizer";
 import { DevDocs } from "./components/DevDocs";
@@ -38,6 +39,10 @@ import {
 // Recharts imports for rolling bandwidth visualization
 import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 
+// The AI Organizer needs a user-supplied Gemini key plus an engine-side call; neither exists
+// yet (roadmap 0.2 / 6.9). Keep the tab hidden until they do, rather than ship a dead feature.
+const AI_ORGANIZER_ENABLED = false;
+
 export default function App() {
   const [state, setState] = useState<DBState>({
     downloads: [],
@@ -69,7 +74,7 @@ export default function App() {
   const [isDetecting, setIsDetecting] = useState(false);
   const [connectionsCount, setConnectionsCount] = useState(16);
   const [priority, setPriority] = useState<DownloadItem["priority"]>("medium");
-  const [isSimulated, setIsSimulated] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Roll graph data (holding last 15 ticks)
   const [speedHistory, setSpeedHistory] = useState<any[]>(
@@ -78,30 +83,46 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch engine state from server
+  const reportError = (err: unknown) => setErrorMsg(api.errorMessage(err));
+
+  // Load full state (downloads, settings, logs) from the Rust engine
   const fetchState = async () => {
     try {
-      const res = await fetch("/api/state");
-      const data: DBState = await res.json();
+      const data = await api.getState();
       setState(data);
-
-      // Set default selected download to first item if none selected
-      if (!selectedDownloadId && data.downloads.length > 0) {
-        setSelectedDownloadId(data.downloads[0].id);
-      }
+      setSelectedDownloadId((prev) => prev ?? data.downloads[0]?.id ?? null);
     } catch (err) {
-      console.error("Failed to fetch state", err);
+      reportError(err);
     }
   };
 
-  // Poll state every 1s
+  // Initial load, then live snapshots pushed by the engine (no polling)
   useEffect(() => {
+    if (!api.isEngineAvailable()) {
+      setErrorMsg("Bystro engine not reachable: open this UI through the desktop app (npm run tauri dev).");
+      return;
+    }
     fetchState();
-    const interval = setInterval(() => {
-      fetchState();
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [selectedDownloadId]);
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    api
+      .onProgress((downloads) => {
+        setState((prev) => ({ ...prev, downloads }));
+        // refresh logs/settings when something finishes or fails
+        if (downloads.some((d) => d.status === "completed" || d.status === "failed")) {
+          api.getState().then((data) => setState((prev) => ({ ...prev, logs: data.logs }))).catch(() => {});
+        }
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(reportError);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Update speed graph history when state updates
   useEffect(() => {
@@ -126,7 +147,10 @@ export default function App() {
         searchInputRef.current?.focus();
       }
       // N to create download
-      if (e.key === "n" && !showAddModal && document.activeElement?.tagName !== "INPUT") {
+      const el = document.activeElement as HTMLElement | null;
+      const typing =
+        !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
+      if (e.key === "n" && !e.ctrlKey && !e.metaKey && !e.altKey && !showAddModal && !typing) {
         e.preventDefault();
         openAddModal();
       }
@@ -146,22 +170,12 @@ export default function App() {
     setIsDetecting(true);
     setDetectedMeta(null);
     try {
-      const response = await fetch("/api/fetch-meta", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      const meta = await response.json();
+      const meta = await api.fetchMeta(url);
       setDetectedMeta(meta);
     } catch (err) {
-      console.error("Meta parse error", err);
-      // Fallback
-      setDetectedMeta({
-        name: "file_download_" + Math.floor(Math.random() * 1000) + ".bin",
-        size: 104857600, // 100MB
-        supportsRange: true,
-        category: "other",
-      });
+      // never invent metadata: a failed lookup must not become a real download
+      setDetectedMeta(null);
+      reportError(err);
     } finally {
       setIsDetecting(false);
     }
@@ -172,7 +186,7 @@ export default function App() {
     setDetectedMeta(null);
     setConnectionsCount(state.settings.maxConnections);
     setPriority("medium");
-    setIsSimulated(true);
+    setErrorMsg(null);
     setShowAddModal(true);
   };
 
@@ -180,116 +194,72 @@ export default function App() {
     if (!inputUrl || !detectedMeta) return;
 
     try {
-      const res = await fetch("/api/downloads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: inputUrl,
-          name: detectedMeta.name,
-          size: detectedMeta.size,
-          category: detectedMeta.category,
-          priority,
-          connectionsCount,
-          isSimulated,
-        }),
+      const id = await api.addDownload({
+        url: inputUrl,
+        name: detectedMeta.name,
+        size: detectedMeta.size,
+        category: detectedMeta.category,
+        priority,
+        connectionsCount,
       });
-
-      const newItem = await res.json();
-      setSelectedDownloadId(newItem.id);
+      setSelectedDownloadId(id);
       setShowAddModal(false);
       fetchState();
     } catch (err) {
-      console.error("Create download failed", err);
+      reportError(err);
     }
-  };
-
-  // Add sample seed links
-  const seedDemoDownload = (type: "ubuntu" | "matrix" | "dataset") => {
-    let url = "";
-    let name = "";
-    let size = 0;
-    let category: DownloadItem["category"] = "other";
-
-    if (type === "ubuntu") {
-      url = "https://releases.ubuntu.com/26.04/ubuntu-26.04-desktop-amd64.iso";
-      name = "ubuntu-26.04-desktop-amd64.iso";
-      size = 4935000000;
-      category = "applications";
-    } else if (type === "matrix") {
-      url = "https://prestron-academy.org/courses/rust/systems_engine_overview.mp4";
-      name = "Systems_Engine_Overview_Lecture.mp4";
-      size = 840000000;
-      category = "videos";
-    } else {
-      url = "https://archive.org/download/databases/sqlite_manual.zip";
-      name = "SQLite_Relational_Manual.zip";
-      size = 285000000;
-      category = "archives";
-    }
-
-    setInputUrl(url);
-    setDetectedMeta({
-      name,
-      size,
-      supportsRange: true,
-      category,
-    });
   };
 
   // Download actions
   const pauseDownload = async (id: string) => {
     try {
-      await fetch(`/api/downloads/${id}/pause`, { method: "POST" });
+      await api.pauseDownload(id);
       fetchState();
     } catch (err) {
-      console.error(err);
+      reportError(err);
     }
   };
 
   const resumeDownload = async (id: string) => {
     try {
-      await fetch(`/api/downloads/${id}/resume`, { method: "POST" });
+      await api.resumeDownload(id);
       fetchState();
     } catch (err) {
-      console.error(err);
+      reportError(err);
     }
   };
 
   const deleteDownload = async (id: string) => {
     try {
-      await fetch(`/api/downloads/${id}`, { method: "DELETE" });
+      await api.deleteDownload(id);
       if (selectedDownloadId === id) {
         setSelectedDownloadId(null);
       }
       fetchState();
     } catch (err) {
-      console.error(err);
+      reportError(err);
     }
   };
 
   const handleSaveSettings = async (newSettings: AppSettings) => {
     try {
-      await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newSettings),
-      });
+      await api.saveSettings(newSettings);
       fetchState();
     } catch (err) {
-      console.error(err);
+      reportError(err);
     }
   };
 
   const clearCompleted = async () => {
     try {
-      await fetch("/api/downloads/clear-completed", { method: "POST" });
+      await api.clearCompleted();
       fetchState();
     } catch (err) {
-      console.error(err);
+      reportError(err);
     }
   };
 
-  // Filter downloads
+  // Filter downloads  // Filter downloads
   const filteredDownloads = state.downloads.filter((item) => {
     const matchesCategory = selectedCategory === "all" || item.category === selectedCategory;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || item.url.toLowerCase().includes(searchQuery.toLowerCase());
@@ -337,6 +307,21 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-[#08080a] text-zinc-300 font-sans antialiased overflow-hidden select-none">
+      {errorMsg && (
+        <div
+          role="alert"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-xl flex items-start gap-3 bg-red-950/90 border border-red-500/40 text-red-200 text-xs rounded-lg px-4 py-3 shadow-xl select-text"
+        >
+          <span className="flex-1 leading-relaxed">{errorMsg}</span>
+          <button
+            aria-label="Dismiss error"
+            onClick={() => setErrorMsg(null)}
+            className="text-red-300 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {/* 1. Left Sidebar Navigation (Linear / Raycast inspired) */}
       <aside className="w-64 border-r border-zinc-900 bg-[#0c0c0e] flex flex-col justify-between shrink-0">
         <div>
@@ -391,18 +376,20 @@ export default function App() {
               )}
             </button>
 
-            <button
-              onClick={() => setActiveTab("ai")}
-              className={`w-full text-left px-3.5 py-2 rounded text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-                activeTab === "ai"
-                  ? "bg-zinc-900/50 text-zinc-100 border border-zinc-800"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/30 border border-transparent"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 text-emerald-400 animate-pulse" /> AI Task Organizer
-              </span>
-            </button>
+            {AI_ORGANIZER_ENABLED && (
+              <button
+                onClick={() => setActiveTab("ai")}
+                className={`w-full text-left px-3.5 py-2 rounded text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                  activeTab === "ai"
+                    ? "bg-zinc-900/50 text-zinc-100 border border-zinc-800"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/30 border border-transparent"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-emerald-400 animate-pulse" /> AI Task Organizer
+                </span>
+              </button>
+            )}
 
             <button
               onClick={() => setActiveTab("scheduler")}
@@ -735,7 +722,6 @@ export default function App() {
                     <div className="p-4 bg-zinc-900/40 rounded-lg border border-zinc-850 text-xs space-y-2">
                       <div className="flex justify-between"><span className="text-zinc-500">Filename:</span><span className="text-zinc-200 font-sans truncate max-w-[240px]" title={selectedDownload.name}>{selectedDownload.name}</span></div>
                       <div className="flex justify-between"><span className="text-zinc-500">Byte Size:</span><span className="text-zinc-200 font-mono">{selectedDownload.size.toLocaleString()} Bytes</span></div>
-                      <div className="flex justify-between"><span className="text-zinc-500">TCP Mode:</span><span className="text-zinc-200 font-sans">{selectedDownload.isSimulated ? "Simulated Segment Pool" : "Direct TCP Channel"}</span></div>
                     </div>
 
                     <SegmentVisualizer item={selectedDownload} />
@@ -797,35 +783,10 @@ export default function App() {
               Initialize Accelerated Connection Worker
             </h3>
             <p className="text-xs text-zinc-400 mb-5">
-              Enter any file URL or select one of Prestron's pre-configured high-performance demo files.
+              Paste a direct http(s) link. Bystro asks the server for the real size and name.
             </p>
 
             <div className="space-y-4">
-              {/* Preset Seed buttons */}
-              <div>
-                <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-2">Quick Seed Presets</label>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() => seedDemoDownload("ubuntu")}
-                    className="px-2.5 py-1 text-xs font-sans rounded bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 hover:text-emerald-400 cursor-pointer transition-all"
-                  >
-                    Ubuntu desktop ISO (4.9 GB)
-                  </button>
-                  <button
-                    onClick={() => seedDemoDownload("matrix")}
-                    className="px-2.5 py-1 text-xs font-sans rounded bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 hover:text-emerald-400 cursor-pointer transition-all"
-                  >
-                    Rust Systems Lecture video (840 MB)
-                  </button>
-                  <button
-                    onClick={() => seedDemoDownload("dataset")}
-                    className="px-2.5 py-1 text-xs font-sans rounded bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 hover:text-emerald-400 cursor-pointer transition-all"
-                  >
-                    SQLite Reference bundle (285 MB)
-                  </button>
-                </div>
-              </div>
-
               {/* URL Input */}
               <div>
                 <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">Target Resource URL</label>
@@ -909,26 +870,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Simulate vs Real Toggle */}
-              <div className="bg-zinc-900/40 p-3 rounded-lg border border-zinc-850 flex items-center justify-between">
-                <div>
-                  <span className="block text-xs font-semibold text-zinc-300">Run Simulator Multi-Thread Animation</span>
-                  <span className="block text-[10px] text-zinc-500 mt-0.5">Recommended inside development iFrame for beautiful, high-fidelity visual demonstration.</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSimulated(!isSimulated)}
-                  className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-hidden ${
-                    isSimulated ? "bg-emerald-500" : "bg-zinc-800"
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-zinc-950 shadow-lg ring-0 transition duration-200 ${
-                      isSimulated ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
             </div>
 
             <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-zinc-900">

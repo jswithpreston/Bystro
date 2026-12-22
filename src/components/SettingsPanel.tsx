@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { AppSettings, DownloadItem } from "../types";
 import { Settings, FolderOpen, Database, RefreshCw, Check, Save, Zap, AlertTriangle, Play } from "lucide-react";
 
@@ -18,6 +18,10 @@ export function SettingsPanel({
   onClearCompleted,
 }: SettingsPanelProps) {
   const [localSettings, setLocalSettings] = useState<AppSettings>({ ...settings });
+  // keep the form in step with settings loaded or changed elsewhere
+  useEffect(() => {
+    setLocalSettings({ ...settings });
+  }, [settings]);
   const [activeSubTab, setActiveSubTab] = useState<"general" | "sqlite">("general");
   const [saveStatus, setSaveStatus] = useState(false);
   const [sqlQuery, setSqlQuery] = useState("SELECT * FROM downloads ORDER BY created_at DESC;");

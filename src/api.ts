@@ -1,0 +1,47 @@
+// Single boundary between the React UI and the Rust engine (Tauri IPC + events).
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { AppSettings, DBState, DownloadItem } from "./types";
+
+export interface LinkMeta {
+  name: string;
+  size: number;
+  supportsRange: boolean;
+  category: DownloadItem["category"];
+}
+
+export interface NewDownload {
+  url: string;
+  name: string;
+  size: number;
+  category: DownloadItem["category"];
+  priority: DownloadItem["priority"];
+  connectionsCount: number;
+}
+
+/** True when running inside the Tauri webview (false in a plain browser tab). */
+export const isEngineAvailable = (): boolean =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Tauri rejects with the Rust `Err(String)`; normalise anything else to a message. */
+export function errorMessage(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return "Unknown error";
+}
+
+export const getState = () => invoke<DBState>("get_state");
+export const fetchMeta = (url: string) => invoke<LinkMeta>("fetch_meta", { url });
+export const addDownload = (req: NewDownload) => invoke<string>("add_download", { req });
+export const pauseDownload = (id: string) => invoke<void>("pause_download", { id });
+export const resumeDownload = (id: string) => invoke<void>("resume_download", { id });
+export const deleteDownload = (id: string) => invoke<void>("delete_download", { id });
+export const clearCompleted = () => invoke<number>("clear_completed");
+export const saveSettings = (settings: AppSettings) =>
+  invoke<AppSettings>("save_settings", { settings });
+export const aiOrganize = (prompt: string) => invoke<string>("ai_organize", { prompt });
+
+/** Subscribe to live download snapshots pushed by the engine. */
+export const onProgress = (cb: (downloads: DownloadItem[]) => void): Promise<UnlistenFn> =>
+  listen<DownloadItem[]>("download://progress", (e) => cb(e.payload));
