@@ -1,0 +1,149 @@
+// Input validation helpers: filenames, URLs and connection counts.
+// Everything that crosses a trust boundary (IPC, RPC, remote headers) goes through here.
+
+use crate::segment_allocator::MAX_CONNECTIONS;
+use std::path::{Path, PathBuf};
+
+const MAX_NAME_BYTES: usize = 200;
+const FALLBACK_NAME: &str = "download.bin";
+const WINDOWS_RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Reduce an untrusted name to a single safe path component.
+pub fn sanitize_filename(raw: &str) -> String {
+    let last = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = last
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    let mut name = cleaned.trim().trim_matches('.').trim().to_string();
+    if name.is_empty() {
+        return FALLBACK_NAME.to_string();
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if WINDOWS_RESERVED.contains(&stem.as_str()) {
+        name.insert(0, '_');
+    }
+    if name.len() > MAX_NAME_BYTES {
+        let mut end = MAX_NAME_BYTES;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+    }
+    name
+}
+
+/// Accept only absolute http(s) URLs with a host.
+pub fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    match url.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("Unsupported URL scheme: {other}")),
+    }
+    if url.host_str().is_none() {
+        return Err("URL has no host".into());
+    }
+    Ok(url)
+}
+
+/// Derive a filename from a URL path, falling back to a default.
+pub fn name_from_url(url: &reqwest::Url) -> String {
+    let seg = url
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or("");
+    sanitize_filename(seg)
+}
+
+pub fn clamp_connections(n: usize) -> usize {
+    n.clamp(1, MAX_CONNECTIONS)
+}
+
+/// Pick a path in `dir` for `name` that does not exist yet: `name`, `name (1).ext`, ...
+pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let name = sanitize_filename(name);
+    let first = dir.join(&name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(&name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("download");
+    let ext = p.extension().and_then(|s| s.to_str());
+    for i in 1..10_000 {
+        let candidate = match ext {
+            Some(e) => format!("{stem} ({i}).{e}"),
+            None => format!("{stem} ({i})"),
+        };
+        let path = dir.join(candidate);
+        if !path.exists() {
+            return path;
+        }
+    }
+    dir.join(format!("{}-{}", uuid::Uuid::new_v4(), name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_path_components() {
+        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_filename("..\\..\\win\\evil.exe"), "evil.exe");
+        assert_eq!(sanitize_filename("/abs/path/file.iso"), "file.iso");
+    }
+
+    #[test]
+    fn rejects_dots_empty_and_controls() {
+        for bad in ["", ".", "..", "   ", "/", "a/..", "\0\u{1}"] {
+            assert_eq!(sanitize_filename(bad), FALLBACK_NAME, "input {bad:?}");
+        }
+        assert_eq!(sanitize_filename("a\0b\nc.txt"), "abc.txt");
+    }
+
+    #[test]
+    fn handles_reserved_and_long_names() {
+        assert_eq!(sanitize_filename("con.txt"), "_con.txt");
+        let long = "é".repeat(300);
+        let out = sanitize_filename(&long);
+        assert!(out.len() <= MAX_NAME_BYTES);
+        assert!(out.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn url_scheme_validation() {
+        assert!(validate_url("https://example.com/a.bin").is_ok());
+        assert!(validate_url("http://127.0.0.1:8080/a").is_ok());
+        for bad in [
+            "file:///etc/passwd",
+            "ftp://x/y",
+            "javascript:alert(1)",
+            "data:text/plain,hi",
+            "not a url",
+            "",
+        ] {
+            assert!(validate_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn connection_clamp() {
+        assert_eq!(clamp_connections(0), 1);
+        assert_eq!(clamp_connections(8), 8);
+        assert_eq!(clamp_connections(usize::MAX), MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn unique_path_avoids_collisions() {
+        let dir = std::env::temp_dir().join(format!("bystro-up-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"x").unwrap();
+        std::fs::write(dir.join("a (1).txt"), b"x").unwrap();
+        assert_eq!(unique_path(&dir, "a.txt"), dir.join("a (2).txt"));
+        assert_eq!(unique_path(&dir, "../b.txt"), dir.join("b.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

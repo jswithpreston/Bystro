@@ -1,15 +1,35 @@
-// Bystro Asynchronous TCP Range Worker Task
-// Connects to target server with Range headers, streams response chunks to disk, and updates byte progress.
+// Bystro segment worker.
+//
+// One worker downloads one byte range (or, for servers without range support, the whole
+// body as a single stream) into its slice of the shared `.part` file. The entire
+// request + body is wrapped in the retry loop, so a mid-stream failure resumes at the last
+// byte that was written instead of aborting the segment.
 
-use std::sync::Arc;
-use tokio::sync::Mutex;
-use anyhow::{Result, anyhow, Context};
-use reqwest::header::{HeaderValue, RANGE, IF_RANGE};
-use tokio::fs::File;
-use tokio::io::{AsyncWriteExt, AsyncSeekExt};
 use crate::sqlite_db::Database;
+use anyhow::{anyhow, Context};
 use futures_util::StreamExt;
-use std::time::Duration;
+use reqwest::header::{HeaderValue, CONTENT_RANGE, IF_RANGE, RANGE, RETRY_AFTER};
+use reqwest::StatusCode;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+
+const MAX_RETRIES: u32 = 5;
+const FLUSH_BYTES: u64 = 512 * 1024;
+const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerEnd {
+    Done,
+    Cancelled,
+}
+
+enum AttemptError {
+    Retry(anyhow::Error, Option<Duration>),
+    Fatal(anyhow::Error),
+}
 
 pub struct TcpWorker {
     pub download_id: String,
@@ -17,176 +37,285 @@ pub struct TcpWorker {
     pub url: String,
     pub start_byte: u64,
     pub end_byte: u64,
+    /// `false` = single-stream download (no Range header, cannot resume mid-body).
+    pub ranged: bool,
+    /// Bytes this segment must receive, when known.
+    pub expected_len: Option<u64>,
+    /// Bytes of this segment already on disk (from a previous run).
+    pub initial: u64,
     pub client: Arc<reqwest::Client>,
-    pub output_path: String,
+    pub output_path: PathBuf,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
 }
 
+/// Parse `bytes <start>-<end>/<total|*>` into `(start, end)`.
+pub fn parse_content_range(v: &str) -> Option<(u64, u64)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, _total) = rest.split_once('/')?;
+    let (a, b) = range.split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+fn backoff(failures: u32) -> Duration {
+    let base = 500u64
+        .saturating_mul(1 << failures.saturating_sub(1).min(6))
+        .min(30_000);
+    let jitter = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::from(d.subsec_nanos()) % 250)
+        .unwrap_or(0);
+    Duration::from_millis(base + jitter)
+}
+
 impl TcpWorker {
-    pub fn new(
-        download_id: String,
-        segment_id: usize,
-        url: String,
-        start_byte: u64,
-        end_byte: u64,
-        client: Arc<reqwest::Client>,
-        output_path: String,
-        etag: Option<String>,
-        last_modified: Option<String>,
-    ) -> Self {
-        Self {
-            download_id,
-            segment_id,
-            url,
-            start_byte,
-            end_byte,
-            client,
-            output_path,
-            etag,
-            last_modified,
-        }
-    }
-
-    pub async fn run(&self, db: Arc<Mutex<Database>>) -> Result<()> {
-        let expected_size = self.end_byte.saturating_sub(self.start_byte) + 1;
-        let range_val = format!("bytes={}-{}", self.start_byte, self.end_byte);
-        tracing::debug!("Worker [{}-{}] sending HTTP Range: {}", self.download_id, self.segment_id, range_val);
-
-        // Build request with Range header and optional If-Range for resume validation
-        let mut request = self.client
-            .get(&self.url)
-            .header(RANGE, HeaderValue::from_str(&range_val)?);
-
-        // Add If-Range header for resume validation (uses ETag if available, otherwise Last-Modified)
-        if let Some(ref etag) = self.etag {
-            request = request.header(IF_RANGE, HeaderValue::from_str(etag)?);
-        } else if let Some(ref lm) = self.last_modified {
-            request = request.header(IF_RANGE, HeaderValue::from_str(lm)?);
-        }
-
-        // Retry logic with exponential backoff
-        let max_retries = 3;
-        let mut last_error = None;
-
-        for attempt in 0..=max_retries {
-            let res = match request.try_clone() {
-                Some(req) => req.send().await,
-                None => {
-                    // Can't clone, just use the original request
-                    self.client
-                        .get(&self.url)
-                        .header(RANGE, HeaderValue::from_str(&range_val)?)
-                        .send()
-                        .await
-                }
-            };
-
-            match res {
-                Ok(response) => {
-                    let status = response.status();
-
-                    match status {
-                        reqwest::StatusCode::PARTIAL_CONTENT => {
-                            // Expected for range requests
-                            return self.write_response(response, db).await;
-                        }
-                        reqwest::StatusCode::OK => {
-                            // Server doesn't support range or If-Range validation failed (file changed)
-                            if self.segment_id != 0 || self.start_byte != 0 {
-                                return Err(anyhow!(
-                                    "Server returned 200 OK but range request expected for segment {}. File may have changed on server.",
-                                    self.segment_id
-                                ));
-                            }
-                            return self.write_response(response, db).await;
-                        }
-                        reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
-                            return Err(anyhow!("Range not satisfiable (416): segment {} bytes={}-{}",
-                                self.segment_id, self.start_byte, self.end_byte));
-                        }
-                        reqwest::StatusCode::PRECONDITION_FAILED => {
-                            // If-Range validation failed - file changed on server
-                            return Err(anyhow!(
-                                "File changed on server (ETag/Last-Modified mismatch). Cannot resume safely. Delete and restart download."
-                            ));
-                        }
-                        status if status.is_server_error() => {
-                            last_error = Some(anyhow!("Server error: {}", status));
-                        }
-                        status => {
-                            return Err(anyhow!("Unexpected status: {}", status));
-                        }
+    pub async fn run(
+        &self,
+        db: &Database,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<WorkerEnd> {
+        let mut written = self.initial;
+        let mut failures = 0u32;
+        loop {
+            if cancel.is_cancelled() {
+                return Ok(WorkerEnd::Cancelled);
+            }
+            let before = written;
+            match self.attempt(&mut written, db, cancel).await {
+                Ok(end) => return Ok(end),
+                Err(AttemptError::Fatal(e)) => return Err(e),
+                Err(AttemptError::Retry(e, hint)) => {
+                    if written > before {
+                        failures = 0; // made progress, so this is a fresh failure streak
+                    }
+                    failures += 1;
+                    if failures > MAX_RETRIES {
+                        return Err(e.context(format!(
+                            "segment {} failed after {} retries",
+                            self.segment_id, MAX_RETRIES
+                        )));
+                    }
+                    let delay = hint.unwrap_or_else(|| backoff(failures));
+                    tracing::warn!(
+                        "Worker [{}-{}] {} - retry {} in {:?}",
+                        self.download_id,
+                        self.segment_id,
+                        e,
+                        failures,
+                        delay
+                    );
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Ok(WorkerEnd::Cancelled),
+                        _ = tokio::time::sleep(delay) => {}
                     }
                 }
-                Err(e) => {
-                    last_error = Some(anyhow!("Network error: {}", e));
-                }
-            }
-
-            // Wait before retry with exponential backoff
-            if attempt < max_retries {
-                let delay = Duration::from_millis(500 * 2u64.pow(attempt as u32));
-                tracing::warn!("Worker [{}-{}] attempt {} failed: {}. Retrying in {:?}",
-                    self.download_id, self.segment_id, attempt + 1, last_error.as_ref().unwrap(), delay);
-                tokio::time::sleep(delay).await;
             }
         }
-
-        Err(anyhow!(
-            "Worker [{}-{}] failed after {} retries: {}",
-            self.download_id, self.segment_id, max_retries + 1,
-            last_error.unwrap_or_else(|| anyhow!("Unknown error"))
-        ))
     }
 
-    async fn write_response(&self, res: reqwest::Response, db: Arc<Mutex<Database>>) -> Result<()> {
-        // Open output file and seek to start position
-        let mut file = File::options()
-            .create(true)
+    fn persist(&self, db: &Database, written: u64, status: &str) {
+        if let Err(e) =
+            db.update_segment_progress(&self.download_id, self.segment_id, written, status)
+        {
+            tracing::warn!(
+                "Failed to persist progress for [{}-{}]: {}",
+                self.download_id,
+                self.segment_id,
+                e
+            );
+        }
+    }
+
+    /// Only strong ETags (or HTTP dates) are valid in `If-Range` (RFC 9110 section 13.1.5).
+    fn if_range_value(&self) -> Option<HeaderValue> {
+        let v = match (&self.etag, &self.last_modified) {
+            (Some(e), _) if !e.starts_with("W/") => e.as_str(),
+            (_, Some(lm)) => lm.as_str(),
+            _ => return None,
+        };
+        HeaderValue::from_str(v).ok()
+    }
+
+    async fn attempt(
+        &self,
+        written: &mut u64,
+        db: &Database,
+        cancel: &CancellationToken,
+    ) -> Result<WorkerEnd, AttemptError> {
+        use AttemptError::{Fatal, Retry};
+
+        if !self.ranged {
+            *written = 0; // a plain stream cannot be resumed
+        }
+        if let Some(len) = self.expected_len {
+            if *written >= len {
+                self.persist(db, *written, "completed");
+                return Ok(WorkerEnd::Done);
+            }
+        }
+        let from = self.start_byte + *written;
+
+        let mut req = self.client.get(&self.url);
+        if self.ranged {
+            req = req.header(RANGE, format!("bytes={}-{}", from, self.end_byte));
+            if let Some(v) = self.if_range_value() {
+                req = req.header(IF_RANGE, v);
+            }
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|e| Retry(anyhow!("network error: {e}"), None))?;
+
+        let status = res.status();
+        if status == StatusCode::PARTIAL_CONTENT && self.ranged {
+            let cr = res
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range);
+            match cr {
+                Some((a, b)) if a == from && b <= self.end_byte => {}
+                other => {
+                    return Err(Fatal(anyhow!(
+                        "server returned unexpected Content-Range {:?} for requested bytes={}-{}",
+                        other,
+                        from,
+                        self.end_byte
+                    )))
+                }
+            }
+        } else if status == StatusCode::OK && !self.ranged {
+            // full body, as expected
+        } else if status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT {
+            return Err(Fatal(anyhow!(
+                "server ignored the range request (HTTP {status}); the file may have changed on the server"
+            )));
+        } else if status == StatusCode::RANGE_NOT_SATISFIABLE {
+            return Err(Fatal(anyhow!(
+                "range not satisfiable (416) for bytes={}-{}",
+                from,
+                self.end_byte
+            )));
+        } else if status == StatusCode::PRECONDITION_FAILED {
+            return Err(Fatal(anyhow!(
+                "file changed on server (412); delete and restart the download"
+            )));
+        } else if status == StatusCode::TOO_MANY_REQUESTS
+            || status == StatusCode::SERVICE_UNAVAILABLE
+        {
+            let hint = res
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .map(|s| Duration::from_secs(s.min(120)));
+            return Err(Retry(anyhow!("server busy: {status}"), hint));
+        } else if status.is_server_error() {
+            return Err(Retry(anyhow!("server error: {status}"), None));
+        } else {
+            return Err(Fatal(anyhow!("unexpected HTTP status: {status}")));
+        }
+
+        let mut file = tokio::fs::OpenOptions::new()
             .write(true)
             .open(&self.output_path)
             .await
-            .with_context(|| format!("Failed to open output file: {}", self.output_path))?;
-
-        file.seek(std::io::SeekFrom::Start(self.start_byte))
+            .with_context(|| format!("failed to open {}", self.output_path.display()))
+            .map_err(Fatal)?;
+        file.seek(std::io::SeekFrom::Start(from))
             .await
-            .with_context(|| format!("Failed to seek to start byte {}", self.start_byte))?;
+            .context("failed to seek in output file")
+            .map_err(Fatal)?;
 
         let mut stream = res.bytes_stream();
-        let mut downloaded_chunk = 0u64;
-        let expected_size = self.end_byte.saturating_sub(self.start_byte) + 1;
+        let mut unflushed = 0u64;
+        let mut last_flush = Instant::now();
 
-        while let Some(item) = stream.next().await {
-            let chunk = item.with_context(|| "Error reading response stream")?;
-            let len = chunk.len() as u64;
+        loop {
+            let item = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = file.flush().await;
+                    self.persist(db, *written, "idle");
+                    return Ok(WorkerEnd::Cancelled);
+                }
+                item = stream.next() => item,
+            };
+            let chunk = match item {
+                None => break,
+                Some(Err(e)) => {
+                    let _ = file.flush().await;
+                    self.persist(db, *written, "active");
+                    return Err(Retry(anyhow!("stream error: {e}"), None));
+                }
+                Some(Ok(c)) => c,
+            };
 
-            // Prevent writing past segment boundary
-            if downloaded_chunk + len > expected_size {
-                let truncated = &chunk[..(expected_size - downloaded_chunk) as usize];
-                file.write_all(truncated).await.with_context(|| "Failed to write truncated chunk")?;
-                downloaded_chunk = expected_size;
+            let remaining = self.expected_len.map(|l| l.saturating_sub(*written));
+            let slice = match remaining {
+                Some(r) if (chunk.len() as u64) > r => &chunk[..r as usize],
+                _ => &chunk[..],
+            };
+            file.write_all(slice)
+                .await
+                .context("failed to write to disk")
+                .map_err(Fatal)?;
+            *written += slice.len() as u64;
+            unflushed += slice.len() as u64;
+
+            if self.expected_len.is_some_and(|l| *written >= l) {
                 break;
             }
-
-            file.write_all(&chunk).await.with_context(|| "Failed to write chunk to file")?;
-            downloaded_chunk += len;
-
-            // Update SQLite progress periodically (every 512KB)
-            if downloaded_chunk % (1024 * 512) == 0 {
-                let mut db_guard = db.lock().await;
-                db_guard.update_segment_progress(&self.download_id, self.segment_id, downloaded_chunk)?;
+            if unflushed >= FLUSH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
+                self.persist(db, *written, "active");
+                unflushed = 0;
+                last_flush = Instant::now();
             }
         }
 
-        // Ensure all data is flushed
-        file.flush().await.with_context(|| "Failed to flush file")?;
+        file.flush()
+            .await
+            .context("failed to flush file")
+            .map_err(Fatal)?;
 
-        // Final sync for segment completion
-        let mut db_guard = db.lock().await;
-        db_guard.update_segment_progress(&self.download_id, self.segment_id, downloaded_chunk)?;
+        if let Some(len) = self.expected_len {
+            if *written < len {
+                self.persist(db, *written, "active");
+                return Err(Retry(
+                    anyhow!("short body: received {} of {} bytes", *written, len),
+                    None,
+                ));
+            }
+        }
+        self.persist(db, *written, "completed");
+        tracing::debug!(
+            "Worker [{}-{}] completed: {} bytes",
+            self.download_id,
+            self.segment_id,
+            *written
+        );
+        Ok(WorkerEnd::Done)
+    }
+}
 
-        tracing::debug!("Worker [{}-{}] completed: {} bytes written", self.download_id, self.segment_id, downloaded_chunk);
-        Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_range_parsing() {
+        assert_eq!(parse_content_range("bytes 0-99/1000"), Some((0, 99)));
+        assert_eq!(parse_content_range("bytes 500-999/*"), Some((500, 999)));
+        assert_eq!(parse_content_range("bytes */1000"), None);
+        assert_eq!(parse_content_range("items 0-1/2"), None);
+        assert_eq!(parse_content_range(""), None);
+        assert_eq!(parse_content_range("bytes a-b/c"), None);
+    }
+
+    #[test]
+    fn backoff_grows_and_is_capped() {
+        assert!(backoff(1) >= Duration::from_millis(500));
+        assert!(backoff(2) >= Duration::from_millis(1000));
+        assert!(backoff(50) <= Duration::from_millis(30_250));
     }
 }

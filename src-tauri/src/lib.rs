@@ -1,8 +1,10 @@
-// Bystro Rust Core Library Module Exports
-pub mod download_engine;
-pub mod segment_allocator;
-pub mod tcp_worker;
-pub mod sqlite_db;
-pub mod rpc_daemon;
+// Bystro Rust core library module exports
 pub mod commands;
+pub mod download_engine;
+pub mod download_manager;
+pub mod rpc_daemon;
+pub mod security;
+pub mod segment_allocator;
+pub mod sqlite_db;
 pub mod state;
+pub mod tcp_worker;

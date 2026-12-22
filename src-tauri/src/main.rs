@@ -1,27 +1,67 @@
 // Bystro desktop entry point. All logic lives in the library crate.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
-use bystro_desktop::{commands, rpc_daemon::start_rpc_server, sqlite_db::Database, state::AppState};
+use bystro_desktop::{
+    commands,
+    download_manager::DownloadManager,
+    rpc_daemon::{self, RpcContext},
+    sqlite_db::Database,
+    state::AppState,
+};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tauri::Manager;
+
+const RPC_ADDR: &str = "127.0.0.1:18442";
 
 fn main() {
     tracing_subscriber::fmt::init();
     tracing::info!("Initializing Bystro Core Engine v2.0...");
 
     let result = tauri::Builder::default()
-        .setup(|_app| {
-            let db = Database::init("bystro_data.db")
-                .map_err(|e| format!("Failed to open database: {e}"))?;
-            let db_arc = Arc::new(Mutex::new(db));
-            let rpc_db = Arc::clone(&db_arc);
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let save_dir = app
+                .path()
+                .download_dir()
+                .map(|d| d.join("Bystro"))
+                .unwrap_or_else(|_| data_dir.join("downloads"));
+
+            let db_path = data_dir.join("bystro.db");
+            let db = Database::init(&db_path.to_string_lossy())
+                .map_err(|e| format!("Failed to open database {}: {e}", db_path.display()))?;
+            let token = Arc::new(rpc_daemon::load_or_create_token(
+                &data_dir.join("rpc_token"),
+            )?);
+
+            let manager = DownloadManager::new(db.clone(), data_dir.join("partial"), save_dir);
+            manager.recover_interrupted();
+
+            let ctx = RpcContext {
+                db: db.clone(),
+                manager: manager.clone(),
+                token: Arc::clone(&token),
+                port: 18442,
+            };
+            let log_db = db.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = start_rpc_server("127.0.0.1:18442", rpc_db).await {
-                    tracing::error!("RPC daemon error: {}", e);
+                match rpc_daemon::bind(RPC_ADDR).await {
+                    Ok(listener) => rpc_daemon::serve(listener, ctx).await,
+                    Err(e) => {
+                        let msg = format!(
+                            "Browser extension daemon could not start on {RPC_ADDR}: {e}. Is another Bystro instance running?"
+                        );
+                        tracing::error!("{msg}");
+                        log_db.log(&msg).ok();
+                    }
                 }
             });
-            _app.manage(AppState { db: db_arc });
+
+            app.manage(AppState {
+                db,
+                manager,
+                rpc_token: token,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -30,7 +70,8 @@ fn main() {
             commands::resume_download,
             commands::delete_download,
             commands::get_state,
-            commands::save_settings
+            commands::save_settings,
+            commands::get_rpc_token
         ])
         .run(tauri::generate_context!());
 

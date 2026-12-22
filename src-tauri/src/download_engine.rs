@@ -1,195 +1,365 @@
-// Bystro Multi-Threaded HTTP Slicing & Segment Download Engine
-// Executes concurrent TCP range workers, streams byte buffers to disk, and updates segment markers.
+// Bystro download task: probe the server, plan segments (or fall back to a single stream),
+// run workers, then verify, hash and move the finished file into place.
 
-use std::sync::Arc;
-use tokio::sync::Mutex;
-use anyhow::{Result, anyhow, Context};
-use reqwest::header::{HeaderValue, RANGE, ETAG, LAST_MODIFIED};
-use tokio::fs::{File, OpenOptions};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use crate::security::{sanitize_filename, unique_path};
+use crate::segment_allocator::{SegmentAllocator, SegmentRange};
 use crate::sqlite_db::Database;
-use crate::segment_allocator::SegmentAllocator;
-use crate::tcp_worker::TcpWorker;
+use crate::tcp_worker::{parse_content_range, TcpWorker, WorkerEnd};
+use anyhow::{anyhow, Context, Result};
+use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE};
+use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Completed,
+    Paused,
+}
 
 pub struct DownloadTask {
     pub id: String,
-    pub url: String,
     pub connections_count: usize,
-    pub total_size: u64,
+    pub temp_dir: PathBuf,
+    pub save_dir: PathBuf,
+}
+
+/// What the server told us about the resource.
+#[derive(Debug, Default)]
+pub struct Probe {
+    pub size: Option<u64>,
+    pub accept_ranges: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub final_url: String,
+}
+
+fn header_string(res: &reqwest::Response, name: reqwest::header::HeaderName) -> Option<String> {
+    res.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// Determine size and range support from the server: HEAD first, then `Range: bytes=0-0`.
+pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
+    let mut p = Probe {
+        final_url: url.to_string(),
+        ..Probe::default()
+    };
+
+    // Some servers reject HEAD (405) - that is not fatal, we fall through to the ranged GET.
+    if let Ok(res) = client.head(url).send().await {
+        if res.status().is_success() {
+            p.final_url = res.url().to_string();
+            p.size = header_string(&res, CONTENT_LENGTH).and_then(|s| s.parse().ok());
+            p.accept_ranges = header_string(&res, ACCEPT_RANGES)
+                .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
+            p.etag = header_string(&res, ETAG);
+            p.last_modified = header_string(&res, LAST_MODIFIED);
+            if p.size.is_some() && p.accept_ranges {
+                return Ok(p);
+            }
+        }
+    }
+
+    let res = client
+        .get(&p.final_url)
+        .header(RANGE, "bytes=0-0")
+        .send()
+        .await
+        .context("failed to probe server")?;
+    let status = res.status();
+    if status == StatusCode::PARTIAL_CONTENT {
+        let cr = header_string(&res, CONTENT_RANGE);
+        p.accept_ranges = cr.as_deref().and_then(parse_content_range).is_some();
+        // total size is the part after '/'
+        p.size = cr
+            .as_deref()
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|t| t.trim().parse().ok());
+    } else if status.is_success() {
+        p.accept_ranges = false;
+        p.size = p
+            .size
+            .or_else(|| header_string(&res, CONTENT_LENGTH).and_then(|s| s.parse().ok()));
+    } else {
+        return Err(anyhow!("server returned HTTP {status}"));
+    }
+    p.final_url = res.url().to_string();
+    p.etag = p.etag.or_else(|| header_string(&res, ETAG));
+    p.last_modified = p
+        .last_modified
+        .or_else(|| header_string(&res, LAST_MODIFIED));
+    // dropping `res` closes the connection without reading the body
+    Ok(p)
+}
+
+pub fn build_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .tcp_keepalive(Some(Duration::from_secs(60)))
+        .connect_timeout(Duration::from_secs(30))
+        // Idle timeout per read, NOT a cap on the whole transfer, so long downloads work.
+        .read_timeout(Duration::from_secs(60))
+        // Byte offsets must refer to the on-the-wire representation.
+        .no_gzip()
+        .no_brotli()
+        .build()?)
+}
+
+/// Is the partial data from a previous run still valid for the server's current state?
+fn can_resume(
+    probe: &Probe,
+    stored_total: u64,
+    stored_etag: &Option<String>,
+    stored_lm: &Option<String>,
+    has_segments: bool,
+    part_exists: bool,
+) -> bool {
+    let Some(size) = probe.size else { return false };
+    if !(probe.accept_ranges && has_segments && part_exists && stored_total == size) {
+        return false;
+    }
+    match (stored_etag, &probe.etag) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => match (stored_lm, &probe.last_modified) {
+            (Some(a), Some(b)) => a == b,
+            // no validators on either side: same size is the best check available
+            (None, None) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+async fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .context("open for checksum")?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).await.context("read for checksum")?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Rename, falling back to copy + delete across filesystems.
+async fn move_file(from: &Path, to: &Path) -> Result<()> {
+    if tokio::fs::rename(from, to).await.is_ok() {
+        return Ok(());
+    }
+    tokio::fs::copy(from, to)
+        .await
+        .with_context(|| format!("failed to copy to {}", to.display()))?;
+    tokio::fs::remove_file(from).await.ok();
+    Ok(())
 }
 
 impl DownloadTask {
-    pub fn new(id: String, url: String, connections_count: usize, total_size: u64) -> Self {
-        Self {
-            id,
-            url,
-            connections_count,
-            total_size,
-        }
+    pub fn part_path(&self) -> PathBuf {
+        self.temp_dir.join(format!("{}.part", self.id))
     }
 
-    pub async fn execute(&self, db: Arc<Mutex<Database>>) -> Result<()> {
-        tracing::info!("Starting accelerated multi-thread task for [{}] with {} workers", self.id, self.connections_count);
+    pub async fn execute(&self, db: &Database, cancel: CancellationToken) -> Result<Outcome> {
+        let row = db
+            .get_download(&self.id)?
+            .ok_or_else(|| anyhow!("download {} not found", self.id))?;
+        tokio::fs::create_dir_all(&self.temp_dir).await?;
+        let part = self.part_path();
 
-        // Check if resuming from previous session
-        let existing_download = {
-            let db_guard = db.lock().await;
-            db_guard.get_download(&self.id)?
+        let client = Arc::new(build_client()?);
+        let probe = tokio::select! {
+            _ = cancel.cancelled() => return Ok(Outcome::Paused),
+            p = probe(&client, &row.url) => p?,
+        };
+        tracing::info!(
+            "[{}] size={:?} ranges={} etag={:?}",
+            self.id,
+            probe.size,
+            probe.accept_ranges,
+            probe.etag
+        );
+
+        let stored = db.get_segments(&self.id)?;
+        let resume = can_resume(
+            &probe,
+            row.total_size,
+            &row.etag,
+            &row.last_modified,
+            !stored.is_empty(),
+            part.exists(),
+        );
+
+        let ranged = probe.accept_ranges && probe.size.is_some();
+        let segments: Vec<SegmentRange> = if resume {
+            stored
+                .iter()
+                .map(|s| SegmentRange {
+                    id: s.segment_id,
+                    start_byte: s.start_byte,
+                    end_byte: s.end_byte,
+                })
+                .collect()
+        } else {
+            let segs = match (probe.size, ranged) {
+                (Some(0), _) => Vec::new(),
+                (Some(size), true) => SegmentAllocator::divide_range(size, self.connections_count),
+                (Some(size), false) => vec![SegmentRange {
+                    id: 0,
+                    start_byte: 0,
+                    end_byte: size - 1,
+                }],
+                (None, _) => vec![SegmentRange {
+                    id: 0,
+                    start_byte: 0,
+                    end_byte: 0,
+                }],
+            };
+            db.replace_segments(&self.id, &segs)?;
+            let file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&part)
+                .await
+                .with_context(|| format!("failed to create {}", part.display()))?;
+            if let Some(size) = probe.size {
+                file.set_len(size)
+                    .await
+                    .context("failed to allocate disk space (is the disk full?)")?;
+            }
+            segs
         };
 
-        let is_resume = existing_download
-            .as_ref()
-            .map(|d| d.status == "paused" || d.status == "failed" || d.downloaded_bytes > 0)
-            .unwrap_or(false);
+        db.set_remote_info(
+            &self.id,
+            probe.size.unwrap_or(0),
+            probe.etag.as_deref(),
+            probe.last_modified.as_deref(),
+            probe.accept_ranges,
+        )?;
+        db.update_status(&self.id, "downloading")?;
 
-        // 1. Allocate byte ranges for segments
-        let segments = SegmentAllocator::divide_range(self.total_size, self.connections_count);
-
-        // Save segment map into SQLite database
-        {
-            let mut db_guard = db.lock().await;
-            db_guard.insert_segments(&self.id, &segments)?;
-            db_guard.update_status(&self.id, "downloading")?;
+        // Workers share a child token so one failure stops its siblings.
+        let child = cancel.child_token();
+        let mut set = JoinSet::new();
+        for seg in &segments {
+            let len = seg.end_byte - seg.start_byte + 1;
+            let expected_len = match (ranged, probe.size) {
+                (true, _) => Some(len),
+                (false, Some(size)) => Some(size),
+                (false, None) => None,
+            };
+            let initial = if resume {
+                stored
+                    .iter()
+                    .find(|s| s.segment_id == seg.id)
+                    .map(|s| s.downloaded.min(len))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let worker = TcpWorker {
+                download_id: self.id.clone(),
+                segment_id: seg.id,
+                url: probe.final_url.clone(),
+                start_byte: seg.start_byte,
+                end_byte: seg.end_byte,
+                ranged,
+                expected_len,
+                initial,
+                client: Arc::clone(&client),
+                output_path: part.clone(),
+                etag: probe.etag.clone(),
+                last_modified: probe.last_modified.clone(),
+            };
+            let db = db.clone();
+            let token = child.clone();
+            set.spawn(async move { worker.run(&db, &token).await });
         }
 
-        // 2. Prepare target output file
-        let output_path = format!("downloads_temp/{}.part", self.id);
-        if let Some(parent) = std::path::Path::new(&output_path).parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(&output_path)
-            .await?;
-        // Pre-allocate file size (best effort - may fail on some filesystems)
-        file.set_len(self.total_size).await.ok();
-
-        // 3. Create HTTP client with retry config
-        let client = Arc::new(
-            reqwest::Client::builder()
-                .tcp_keepalive(Some(Duration::from_secs(60)))
-                .pool_max_idle_per_host(self.connections_count)
-                .timeout(Duration::from_secs(300))
-                .build()?
-        );
-
-        // 4. Fetch headers to get ETag/Last-Modified and validate size
-        let (etag, last_modified, remote_size) = self.fetch_headers(&client).await?;
-
-        if remote_size != self.total_size {
-            tracing::warn!("Remote size ({}) differs from expected ({})", remote_size, self.total_size);
-        }
-
-        // Store headers for resume validation
-        {
-            let mut db_guard = db.lock().await;
-            db_guard.update_download_metadata(&self.id, etag.as_deref(), last_modified.as_deref())?;
-        }
-
-        // 5. Spawn Tokio parallel TCP range workers
-        let mut worker_handles = Vec::new();
-
-        for seg in segments {
-            let client_clone = Arc::clone(&client);
-            let url_clone = self.url.clone();
-            let db_clone = Arc::clone(&db);
-            let download_id = self.id.clone();
-            let output_path_clone = output_path.clone();
-            let etag_clone = etag.clone();
-            let last_modified_clone = last_modified.clone();
-
-            let handle = tokio::spawn(async move {
-                let worker = TcpWorker::new(
-                    download_id,
-                    seg.id,
-                    url_clone,
-                    seg.start_byte,
-                    seg.end_byte,
-                    client_clone,
-                    output_path_clone,
-                    etag_clone,
-                    last_modified_clone,
-                );
-                worker.run(db_clone).await
-            });
-
-            worker_handles.push(handle);
-        }
-
-        // Wait for all worker streams to finish
-        for handle in worker_handles {
-            handle.await??;
-        }
-
-        // 6. Verify checksum after completion
-        let checksum = self.verify_checksum(&output_path).await?;
-
-        // 7. Move temp file to final location
-        let final_path = format!("downloads/{}",
-            {
-                let db_guard = db.lock().await;
-                db_guard.get_download(&self.id)?.map(|d| d.name).unwrap_or_else(|| format!("{}.bin", self.id))
+        let mut first_err: Option<anyhow::Error> = None;
+        while let Some(joined) = set.join_next().await {
+            let result = joined
+                .map_err(|e| anyhow!("worker task panicked: {e}"))
+                .and_then(|r| r);
+            match result {
+                Ok(WorkerEnd::Done) | Ok(WorkerEnd::Cancelled) => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                        child.cancel();
+                    }
+                }
             }
-        );
-        if let Some(parent) = std::path::Path::new(&final_path).parent() {
-            tokio::fs::create_dir_all(parent).await?;
         }
-        tokio::fs::rename(&output_path, &final_path).await
-            .context("Failed to move completed download to final location")?;
-
-        // 8. Mark download completed in SQLite DB
-        {
-            let mut db_guard = db.lock().await;
-            db_guard.update_status(&self.id, "completed")?;
-            db_guard.update_download_checksum(&self.id, &checksum, "sha256")?;
-            db_guard.log(&format!("Download [{}] completed and verified (SHA-256: {})", self.id, checksum))?;
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        if cancel.is_cancelled() {
+            return Ok(Outcome::Paused);
         }
 
-        tracing::info!("Download [{}] finished successfully!", self.id);
-        Ok(())
+        // Finalize
+        let total = tokio::fs::metadata(&part).await?.len();
+        if let Some(size) = probe.size {
+            if total != size {
+                return Err(anyhow!(
+                    "file size mismatch: expected {size}, found {total}"
+                ));
+            }
+        } else {
+            db.set_total_size(&self.id, total)?;
+        }
+        let checksum = sha256_file(&part).await?;
+
+        tokio::fs::create_dir_all(&self.save_dir).await?;
+        let dest = unique_path(&self.save_dir, &sanitize_filename(&row.name));
+        move_file(&part, &dest).await?;
+
+        db.set_completed(&self.id, &dest.to_string_lossy(), &checksum)?;
+        db.log(&format!(
+            "Download [{}] completed: {} (SHA-256 computed: {})",
+            self.id, row.name, checksum
+        ))
+        .ok();
+        Ok(Outcome::Completed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(size: Option<u64>, ranges: bool, etag: Option<&str>) -> Probe {
+        Probe {
+            size,
+            accept_ranges: ranges,
+            etag: etag.map(str::to_string),
+            last_modified: None,
+            final_url: String::new(),
+        }
     }
 
-    async fn fetch_headers(&self, client: &reqwest::Client) -> Result<(Option<String>, Option<String>, u64)> {
-        let res = client
-            .head(&self.url)
-            .send()
-            .await
-            .context("Failed to send HEAD request")?;
-
-        let etag = res.headers()
-            .get(ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string());
-
-        let last_modified = res.headers()
-            .get(LAST_MODIFIED)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string());
-
-        let content_length = res.headers()
-            .get(reqwest::header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(self.total_size);
-
-        Ok((etag, last_modified, content_length))
-    }
-
-    async fn verify_checksum(&self, path: &str) -> Result<String> {
-        let mut file = File::open(path).await.context("Failed to open file for checksum")?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 8192];
-
-        loop {
-            let n = file.read(&mut buffer).await.context("Failed to read file for checksum")?;
-            if n == 0 { break; }
-            hasher.update(&buffer[..n]);
-        }
-
-        Ok(hex::encode(hasher.finalize()))
+    #[test]
+    fn resume_requires_matching_validators_and_range_support() {
+        let e = Some("\"a\"".to_string());
+        assert!(can_resume(&p(Some(10), true, Some("\"a\"")), 10, &e, &None, true, true));
+        assert!(!can_resume(&p(Some(10), true, Some("\"b\"")), 10, &e, &None, true, true));
+        assert!(!can_resume(&p(Some(11), true, Some("\"a\"")), 10, &e, &None, true, true));
+        assert!(!can_resume(&p(Some(10), false, Some("\"a\"")), 10, &e, &None, true, true));
+        assert!(!can_resume(&p(Some(10), true, Some("\"a\"")), 10, &e, &None, true, false));
+        assert!(!can_resume(&p(None, true, None), 0, &None, &None, true, true));
+        assert!(can_resume(&p(Some(10), true, None), 10, &None, &None, true, true));
     }
 }
