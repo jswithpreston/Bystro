@@ -120,9 +120,19 @@ test("add a URL through the UI: it completes and the file is byte-identical", as
   });
   await wd.click(start);
 
-  await wd.waitFor("css selector", 'li[aria-label="ui-file.bin"] [aria-label="Completed"]', {
-    timeout: 60_000,
-  });
+  try {
+    await wd.waitFor("css selector", 'li[aria-label="ui-file.bin"] [aria-label="Completed"]', {
+      timeout: 60_000,
+    });
+  } catch (e) {
+    // Say what the window showed and what reached disk, so a CI failure is diagnosable.
+    const page = await wd
+      .execute("return document.body.innerText")
+      .catch((err) => `(could not read page: ${err.message})`);
+    console.error("PAGE TEXT AT TIMEOUT:\n" + String(page).slice(0, 3000));
+    console.error(`SAVE DIR ${saveDir}: ${listDir(saveDir)}`);
+    throw e;
+  }
 
   const saved = join(saveDir, "ui-file.bin");
   assert.ok(existsSync(saved), `expected ${saved}; saveDir has: ${listDir(saveDir)}`);
