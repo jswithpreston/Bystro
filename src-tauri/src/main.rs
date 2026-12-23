@@ -20,6 +20,7 @@ fn main() {
     tracing::info!("Initializing Bystro Core Engine v2.0...");
 
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;

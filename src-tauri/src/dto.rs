@@ -4,33 +4,44 @@ use crate::sqlite_db::{DbDownloadItem, DbSegment};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Instant;
+use ts_rs::TS;
 
 /// Sentinel the UI treats as "unknown ETA".
 pub const ETA_UNKNOWN: u64 = 9999;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SegmentDto {
     pub id: usize,
+    #[ts(type = "number")]
     pub start: u64,
+    #[ts(type = "number")]
     pub end: u64,
+    #[ts(type = "number")]
     pub downloaded: u64,
     pub speed: f64,
+    #[ts(type = "\"idle\" | \"connecting\" | \"streaming\" | \"retrying\" | \"completed\"")]
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadDto {
     pub id: String,
     pub name: String,
     pub url: String,
+    #[ts(type = "number")]
     pub size: u64,
+    #[ts(type = "number")]
     pub downloaded: u64,
+    #[ts(type = "\"idle\" | \"downloading\" | \"paused\" | \"completed\" | \"failed\"")]
     pub status: String,
     pub speed: f64,
+    #[ts(type = "number")]
     pub eta: u64,
+    #[ts(type = "\"videos\" | \"documents\" | \"applications\" | \"archives\" | \"other\"")]
     pub category: String,
+    #[ts(type = "\"high\" | \"medium\" | \"low\"")]
     pub priority: String,
     pub connections_count: usize,
     pub segments: Vec<SegmentDto>,
@@ -40,15 +51,38 @@ pub struct DownloadDto {
     pub final_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Everything `get_state` returns to the UI.
+#[derive(Debug, Clone, Serialize, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StateDto {
+    pub downloads: Vec<DownloadDto>,
+    pub settings: AppSettings,
+    pub logs: Vec<String>,
+}
+
+/// Upper bound for `globalSpeedLimit` (bytes/second): 10 GiB/s.
+pub const MAX_SPEED_LIMIT: u64 = 10 * 1024 * 1024 * 1024;
+const MAX_PATH_LEN: usize = 4096;
+
+/// Each field has its own default so a payload (or stored row) missing one field is still
+/// usable; `from_stored` additionally drops a field that is present but invalid.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default = "default_max_connections")]
     pub max_connections: usize,
+    /// Bytes per second; 0 = unlimited.
+    #[serde(default)]
+    #[ts(type = "number")]
     pub global_speed_limit: u64,
     /// How many downloads may run at once; the rest wait in the queue.
     #[serde(default = "default_max_simultaneous")]
     pub max_simultaneous_downloads: usize,
+    /// Only the dark theme is implemented (roadmap 4.16).
+    #[serde(default = "default_theme")]
+    #[ts(type = "\"dark\"")]
     pub theme: String,
+    #[serde(default)]
     pub save_directory: String,
 }
 
@@ -57,18 +91,63 @@ pub const MAX_SIMULTANEOUS_LIMIT: usize = 16;
 fn default_max_simultaneous() -> usize {
     3
 }
+fn default_max_connections() -> usize {
+    16
+}
+fn default_theme() -> String {
+    "dark".into()
+}
 
 impl AppSettings {
     pub fn defaults(save_directory: String) -> Self {
         Self {
-            max_connections: 16,
+            max_connections: default_max_connections(),
             global_speed_limit: 0,
             max_simultaneous_downloads: default_max_simultaneous(),
-            theme: "dark".into(),
+            theme: default_theme(),
             save_directory,
         }
     }
 
+    /// Parse stored settings field by field: a field that is missing, has the wrong type
+    /// or is out of range falls back to its default, the others are kept.
+    pub fn from_stored(raw: &str, defaults: &AppSettings) -> AppSettings {
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw)
+        else {
+            return defaults.clone();
+        };
+        fn get<T: serde::de::DeserializeOwned>(
+            map: &serde_json::Map<String, serde_json::Value>,
+            key: &str,
+        ) -> Option<T> {
+            map.get(key)
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+        }
+        let mut s = defaults.clone();
+        if let Some(v) = get::<usize>(&map, "maxConnections")
+            .filter(|v| (1..=crate::segment_allocator::MAX_CONNECTIONS).contains(v))
+        {
+            s.max_connections = v;
+        }
+        if let Some(v) = get::<u64>(&map, "globalSpeedLimit").filter(|v| *v <= MAX_SPEED_LIMIT) {
+            s.global_speed_limit = v;
+        }
+        if let Some(v) = get::<usize>(&map, "maxSimultaneousDownloads")
+            .filter(|v| (1..=MAX_SIMULTANEOUS_LIMIT).contains(v))
+        {
+            s.max_simultaneous_downloads = v;
+        }
+        // theme: only "dark" exists, so whatever was stored, the result is "dark".
+        if let Some(v) = get::<String>(&map, "saveDirectory")
+            .filter(|v| v.len() <= MAX_PATH_LEN && std::path::Path::new(v).is_absolute())
+        {
+            s.save_directory = v;
+        }
+        s
+    }
+
+    /// Check every field. Creates `saveDirectory` if it does not exist yet and proves it is
+    /// writable, so a bad folder is reported when saving rather than when a download fails.
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=crate::segment_allocator::MAX_CONNECTIONS).contains(&self.max_connections) {
             return Err(format!(
@@ -81,13 +160,26 @@ impl AppSettings {
                 "maxSimultaneousDownloads must be between 1 and {MAX_SIMULTANEOUS_LIMIT}"
             ));
         }
-        if self.theme != "dark" && self.theme != "light" {
-            return Err("theme must be \"dark\" or \"light\"".into());
+        if self.global_speed_limit > MAX_SPEED_LIMIT {
+            return Err(format!(
+                "globalSpeedLimit must be at most {MAX_SPEED_LIMIT} bytes per second (0 = unlimited)"
+            ));
+        }
+        if self.theme != "dark" {
+            return Err("theme must be \"dark\"".into());
         }
         let dir = std::path::Path::new(&self.save_directory);
-        if self.save_directory.len() > 4096 || !dir.is_absolute() {
+        if self.save_directory.len() > MAX_PATH_LEN || !dir.is_absolute() {
             return Err("saveDirectory must be an absolute path".into());
         }
+        if !dir.is_dir() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("saveDirectory cannot be created: {e}"))?;
+        }
+        let probe = dir.join(format!(".bystro-write-test-{}", std::process::id()));
+        std::fs::File::create(&probe)
+            .and_then(|_| std::fs::remove_file(&probe))
+            .map_err(|e| format!("saveDirectory is not writable: {e}"))?;
         Ok(())
     }
 }
@@ -339,10 +431,16 @@ mod tests {
         assert_eq!((dtos[0].speed, dtos[0].eta), (0.0, ETA_UNKNOWN));
     }
 
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("bystro-dto-{tag}-{}", uuid::Uuid::new_v4()))
+    }
+
     #[test]
     fn settings_validation() {
-        let ok = AppSettings::defaults("/tmp/x".into());
+        let base = tmp_dir("val");
+        let ok = AppSettings::defaults(base.to_string_lossy().into_owned());
         assert!(ok.validate().is_ok());
+        assert!(base.is_dir(), "a missing saveDirectory is created");
         assert!(AppSettings {
             max_connections: 0,
             ..ok.clone()
@@ -370,17 +468,85 @@ mod tests {
         .validate()
         .is_ok());
         assert_eq!(ok.max_simultaneous_downloads, 3);
+        for theme in ["blue", "light"] {
+            assert!(AppSettings {
+                theme: theme.into(),
+                ..ok.clone()
+            }
+            .validate()
+            .is_err());
+        }
         assert!(AppSettings {
-            theme: "blue".into(),
+            global_speed_limit: MAX_SPEED_LIMIT,
+            ..ok.clone()
+        }
+        .validate()
+        .is_ok());
+        assert!(AppSettings {
+            global_speed_limit: MAX_SPEED_LIMIT + 1,
             ..ok.clone()
         }
         .validate()
         .is_err());
         assert!(AppSettings {
             save_directory: "relative/dir".into(),
-            ..ok
+            ..ok.clone()
         }
         .validate()
         .is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_directory_must_be_creatable_and_writable() {
+        let base = tmp_dir("dir");
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        let mk = |p: std::path::PathBuf| AppSettings::defaults(p.to_string_lossy().into_owned());
+        // A path below a regular file can never be created.
+        assert!(mk(file.join("sub")).validate().is_err());
+        // Nested missing directories are created.
+        let nested = base.join("x/y/z");
+        assert!(mk(nested.clone()).validate().is_ok());
+        assert!(nested.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro = base.join("ro");
+            std::fs::create_dir(&ro).unwrap();
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let writable_anyway = std::fs::File::create(ro.join("probe")).is_ok(); // root
+            if !writable_anyway {
+                assert!(mk(ro.clone()).validate().is_err());
+            }
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn one_bad_stored_field_does_not_reset_the_rest() {
+        let d = AppSettings::defaults("/tmp/default-dir".into());
+        let s = AppSettings::from_stored(
+            r#"{"maxConnections": "lots", "globalSpeedLimit": 5000, "maxSimultaneousDownloads": 99,
+                "theme": "light", "saveDirectory": "/srv/files"}"#,
+            &d,
+        );
+        assert_eq!(s.max_connections, d.max_connections); // wrong type -> default
+        assert_eq!(s.global_speed_limit, 5000); // kept
+        assert_eq!(s.max_simultaneous_downloads, 3); // out of range -> default
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.save_directory, "/srv/files");
+        // Missing fields and unparseable JSON.
+        let s = AppSettings::from_stored(r#"{"maxConnections": 4}"#, &d);
+        assert_eq!(
+            (s.max_connections, s.save_directory.as_str()),
+            (4, "/tmp/default-dir")
+        );
+        assert_eq!(AppSettings::from_stored("not json", &d), d);
+        // The same tolerance applies to incoming payloads that omit fields.
+        let p: AppSettings = serde_json::from_str(r#"{"saveDirectory": "/x"}"#).unwrap();
+        assert_eq!(p.max_connections, 16);
     }
 }

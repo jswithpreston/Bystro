@@ -238,12 +238,12 @@ async fn pausing_or_deleting_a_running_download_frees_its_slot() {
     wait_until("a running", || env.status("a") == "downloading").await;
     assert_eq!(env.status("b"), "queued");
 
-    env.manager.pause("a").unwrap();
+    env.manager.pause("a").await.unwrap();
     wait_until("b took the slot", || env.status("b") == "downloading").await;
     assert_eq!(env.status("a"), "paused", "paused is not re-queued");
     assert_eq!(env.status("c"), "queued");
 
-    env.manager.delete("b").unwrap();
+    env.manager.delete("b").await.unwrap();
     wait_until("c took the slot", || env.status("c") == "downloading").await;
     assert!(env.db.get_download("b").unwrap().is_none());
 }
@@ -257,7 +257,7 @@ async fn pausing_a_queued_download_keeps_it_out_of_the_queue() {
         env.manager.start(id).unwrap();
     }
     wait_until("a running", || env.status("a") == "downloading").await;
-    env.manager.pause("b").unwrap();
+    env.manager.pause("b").await.unwrap();
     gate.permits.add_permits(5);
     wait_until("a complete", || env.status("a") == "completed").await;
     tokio::time::sleep(Duration::from_millis(300)).await;

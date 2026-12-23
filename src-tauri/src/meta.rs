@@ -4,12 +4,14 @@ use crate::download_engine::{build_client, probe};
 use crate::security::{name_from_url, sanitize_filename, validate_url};
 use serde::Serialize;
 use std::time::Duration;
+use ts_rs::TS;
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub name: String,
     /// 0 when the server does not report a size.
+    #[ts(type = "number")]
     pub size: u64,
     pub supports_range: bool,
     pub category: String,

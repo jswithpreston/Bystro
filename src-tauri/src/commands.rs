@@ -1,6 +1,6 @@
 // Tauri IPC commands. Every argument is validated here; the webview is not trusted.
 
-use crate::dto::{build_dtos, db_priority, AppSettings};
+use crate::dto::{build_dtos, db_priority, AppSettings, StateDto};
 use crate::meta::{self, Meta};
 use crate::security::{name_from_url, sanitize_filename, validate_url};
 use crate::sqlite_db::NewDownload;
@@ -80,7 +80,7 @@ pub async fn add_download(
 
 #[tauri::command]
 pub async fn pause_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.manager.pause(&id)
+    state.manager.pause(&id).await
 }
 
 #[tauri::command]
@@ -90,11 +90,11 @@ pub async fn resume_download(state: State<'_, AppState>, id: String) -> Result<(
 
 #[tauri::command]
 pub async fn delete_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.manager.delete(&id)
+    state.manager.delete(&id).await
 }
 
 #[tauri::command]
-pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub async fn get_state(state: State<'_, AppState>) -> Result<StateDto, String> {
     let rows = state.db.get_all_downloads().map_err(|e| e.to_string())?;
     let segs = state.db.get_all_segments().map_err(|e| e.to_string())?;
     let downloads = {
@@ -103,7 +103,11 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<serde_json::Value, 
     };
     let settings = state.manager.settings();
     let logs = state.db.get_recent_logs(50).map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({ "downloads": downloads, "settings": settings, "logs": logs }))
+    Ok(StateDto {
+        downloads,
+        settings,
+        logs,
+    })
 }
 
 #[tauri::command]

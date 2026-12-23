@@ -35,12 +35,14 @@ pub struct DaemonStatus {
     bind_error: Mutex<Option<String>>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonStatusSnapshot {
     pub listening: bool,
     pub port: u16,
     pub bind_error: Option<String>,
+    /// Unix seconds of the last authenticated request from the extension; null = never.
+    #[ts(type = "number | null")]
     pub last_extension_seen: Option<i64>,
 }
 
