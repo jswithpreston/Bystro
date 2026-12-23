@@ -1,76 +1,64 @@
 // Bystro Extension Options Page Script
+const L = BystroLib;
 
-const STORAGE_KEYS = {
-  disabledDomains: 'disabledDomains',
-  autoIntercept: 'autoIntercept',
-  minFileSize: 'minFileSize'
-};
+const toggleAutoEl = document.getElementById("toggle-auto");
+const toggleCookiesEl = document.getElementById("toggle-cookies");
+const minSizeEl = document.getElementById("min-size");
+const domainInputEl = document.getElementById("domain-input");
+const addDomainEl = document.getElementById("add-domain");
+const domainListEl = document.getElementById("domain-list");
+const rpcUrlEl = document.getElementById("rpc-url");
+const resetSettingsEl = document.getElementById("reset-settings");
+const saveSettingsEl = document.getElementById("save-settings");
+const tokenInputEl = document.getElementById("token-input");
+const pairBtnEl = document.getElementById("pair-btn");
+const pairStatusEl = document.getElementById("pair-status");
 
-const DEFAULT_SETTINGS = {
-  disabledDomains: [],
-  autoIntercept: true,
-  minFileSize: 1024 * 1024 // 1 MB
-};
+const ALL_SITES = { origins: ["<all_urls>"] };
+let currentSettings = { ...L.DEFAULT_SETTINGS };
 
-const toggleAutoEl = document.getElementById('toggle-auto');
-const minSizeEl = document.getElementById('min-size');
-const domainInputEl = document.getElementById('domain-input');
-const addDomainEl = document.getElementById('add-domain');
-const domainListEl = document.getElementById('domain-list');
-const rpcUrlEl = document.getElementById('rpc-url');
-const saveSettingsEl = document.getElementById('save-settings');
-const resetSettingsEl = document.getElementById('reset-settings');
-
-let currentSettings = { ...DEFAULT_SETTINGS };
+rpcUrlEl.value = L.RPC_URL;
 
 async function loadSettings() {
-  const stored = await chrome.storage.sync.get(STORAGE_KEYS);
-  currentSettings = {
-    disabledDomains: stored.disabledDomains || DEFAULT_SETTINGS.disabledDomains,
-    autoIntercept: stored.autoIntercept !== false,
-    minFileSize: stored.minFileSize || DEFAULT_SETTINGS.minFileSize
-  };
+  currentSettings = L.normalizeSettings(
+    await chrome.storage.sync.get(Object.keys(L.DEFAULT_SETTINGS))
+  );
+  // The cookie setting only means something while the permission is actually granted.
+  if (currentSettings.sendCookies && !(await chrome.permissions.contains(ALL_SITES))) {
+    currentSettings.sendCookies = false;
+  }
   updateUI();
 }
 
 function updateUI() {
-  // Auto-intercept toggle
-  toggleAutoEl.classList.toggle('active', currentSettings.autoIntercept);
-  toggleAutoEl.setAttribute('aria-pressed', currentSettings.autoIntercept);
-
-  // Min size select
+  toggleAutoEl.classList.toggle("active", currentSettings.autoIntercept);
+  toggleAutoEl.setAttribute("aria-pressed", String(currentSettings.autoIntercept));
+  toggleCookiesEl.classList.toggle("active", currentSettings.sendCookies);
+  toggleCookiesEl.setAttribute("aria-pressed", String(currentSettings.sendCookies));
   minSizeEl.value = String(currentSettings.minFileSize);
 
-  // Domain list
-  domainListEl.innerHTML = '';
-  currentSettings.disabledDomains.forEach(domain => {
-    const tag = document.createElement('div');
-    tag.className = 'domain-tag';
-    tag.innerHTML = `
-      <span>${domain}</span>
-      <button data-domain="${domain}" aria-label="Remove ${domain}">&times;</button>
-    `;
+  // textContent / createElement only: never build markup from stored values.
+  domainListEl.replaceChildren();
+  currentSettings.disabledDomains.forEach((domain) => {
+    const tag = document.createElement("div");
+    tag.className = "domain-tag";
+    const label = document.createElement("span");
+    label.textContent = domain;
+    const btn = document.createElement("button");
+    btn.textContent = "\u00d7";
+    btn.setAttribute("aria-label", "Remove " + domain);
+    btn.addEventListener("click", () => removeDomain(domain));
+    tag.append(label, btn);
     domainListEl.appendChild(tag);
-  });
-
-  // Add click handlers for remove buttons
-  domainListEl.querySelectorAll('button[data-domain]').forEach(btn => {
-    btn.addEventListener('click', () => removeDomain(btn.dataset.domain));
   });
 }
 
 async function saveSettings() {
-  await chrome.storage.sync.set({
-    disabledDomains: currentSettings.disabledDomains,
-    autoIntercept: currentSettings.autoIntercept,
-    minFileSize: currentSettings.minFileSize
-  });
-  // Notify background script
-  chrome.runtime.sendMessage({ type: 'updateSettings', settings: currentSettings });
+  await chrome.storage.sync.set(L.sanitizeSettingsUpdate(currentSettings));
 }
 
 function removeDomain(domain) {
-  currentSettings.disabledDomains = currentSettings.disabledDomains.filter(d => d !== domain);
+  currentSettings.disabledDomains = currentSettings.disabledDomains.filter((d) => d !== domain);
   updateUI();
   saveSettings();
 }
@@ -78,54 +66,108 @@ function removeDomain(domain) {
 function addDomain() {
   const domain = domainInputEl.value.trim().toLowerCase();
   if (!domain) return;
-
-  // Validate domain format
-  const domainRegex = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/i;
-  if (!domainRegex.test(domain)) {
-    alert('Please enter a valid domain (e.g., example.com)');
+  if (!L.isDomain(domain)) {
+    alert("Please enter a valid domain (e.g., example.com)");
     return;
   }
-
+  if (currentSettings.disabledDomains.length >= L.MAX_DISABLED_DOMAINS) {
+    alert("Too many disabled domains (limit " + L.MAX_DISABLED_DOMAINS + ").");
+    return;
+  }
   if (!currentSettings.disabledDomains.includes(domain)) {
     currentSettings.disabledDomains.push(domain);
     currentSettings.disabledDomains.sort();
-    domainInputEl.value = '';
+    domainInputEl.value = "";
     updateUI();
     saveSettings();
   }
 }
 
 async function resetSettings() {
-  if (confirm('Reset all settings to defaults? This cannot be undone.')) {
-    currentSettings = { ...DEFAULT_SETTINGS };
-    await chrome.storage.sync.clear();
-    updateUI();
-    await saveSettings();
+  if (!confirm("Reset all settings to defaults? The pairing token is kept.")) return;
+  await chrome.storage.sync.clear();
+  await chrome.permissions.remove(ALL_SITES).catch(() => {});
+  currentSettings = { ...L.DEFAULT_SETTINGS };
+  updateUI();
+  await saveSettings();
+}
+
+// ---- pairing ---------------------------------------------------------------------------
+
+function setPairStatus(text, ok) {
+  pairStatusEl.textContent = text;
+  pairStatusEl.style.color = ok === undefined ? "#888" : ok ? "#00d4aa" : "#ff6b6b";
+}
+
+async function pair() {
+  const token = tokenInputEl.value.trim();
+  if (!token) {
+    setPairStatus("Paste the token from the Bystro app first.", false);
+    return;
+  }
+  setPairStatus("Checking...");
+  const r = await L.rpc("ping", {}, token);
+  if (r.state === "ok") {
+    await chrome.storage.local.set({ rpcToken: token });
+    tokenInputEl.value = "";
+    setPairStatus("Paired. Downloads will now be sent to Bystro.", true);
+  } else if (r.state === "unauthorized") {
+    setPairStatus("Bystro rejected that token. Copy it again from Browser Integration.", false);
+  } else if (r.state === "unreachable") {
+    setPairStatus("Bystro is not running. Start the app and try again.", false);
+  } else {
+    setPairStatus(r.message || "Unexpected response from Bystro.", false);
   }
 }
 
-toggleAutoEl.addEventListener('click', async () => {
+async function showPairState() {
+  const { rpcToken } = await chrome.storage.local.get("rpcToken");
+  if (!rpcToken) return setPairStatus("Not paired yet.");
+  const r = await L.rpc("ping", {}, rpcToken);
+  if (r.state === "ok") setPairStatus("Paired and connected.", true);
+  else if (r.state === "unauthorized")
+    setPairStatus("Saved token is no longer valid. Paste a new one.", false);
+  else setPairStatus("Paired, but Bystro is not reachable right now.");
+}
+
+// ---- wiring ----------------------------------------------------------------------------
+
+toggleAutoEl.addEventListener("click", async () => {
   currentSettings.autoIntercept = !currentSettings.autoIntercept;
   updateUI();
   await saveSettings();
 });
 
-minSizeEl.addEventListener('change', async () => {
+toggleCookiesEl.addEventListener("click", async () => {
+  if (currentSettings.sendCookies) {
+    currentSettings.sendCookies = false;
+    await chrome.permissions.remove(ALL_SITES).catch(() => {});
+  } else {
+    // Must run inside the click handler (user gesture).
+    currentSettings.sendCookies = await chrome.permissions.request(ALL_SITES);
+  }
+  updateUI();
+  await saveSettings();
+});
+
+minSizeEl.addEventListener("change", async () => {
   currentSettings.minFileSize = parseInt(minSizeEl.value, 10);
   await saveSettings();
 });
 
-addDomainEl.addEventListener('click', addDomain);
-
-domainInputEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
+addDomainEl.addEventListener("click", addDomain);
+domainInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
     e.preventDefault();
     addDomain();
   }
 });
+pairBtnEl.addEventListener("click", pair);
+tokenInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") pair();
+});
+saveSettingsEl.addEventListener("click", saveSettings);
+resetSettingsEl.addEventListener("click", resetSettings);
 
-saveSettingsEl.addEventListener('click', saveSettings);
-resetSettingsEl.addEventListener('click', resetSettings);
-
-// Initialize
 loadSettings();
+showPairState();

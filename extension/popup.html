@@ -1,213 +1,246 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bystro Download Accelerator</title>
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-    body {
-      width: 320px;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #1a1a2e;
-      color: #eaeaea;
-    }
-    .container {
-      padding: 16px;
-    }
-    .header {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 16px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid #2a2a4a;
-    }
-    .logo {
-      width: 36px;
-      height: 36px;
-      background: linear-gradient(135deg, #00d4aa, #007bff);
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: bold;
-      font-size: 16px;
-      color: #0a0a1a;
-    }
-    h1 {
-      font-size: 16px;
-      font-weight: 600;
-      color: #fff;
-    }
-    .status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 12px;
-      border-radius: 8px;
-      margin-bottom: 16px;
-      font-size: 13px;
-    }
-    .status.running {
-      background: rgba(0, 212, 170, 0.15);
-      border: 1px solid rgba(0, 212, 170, 0.3);
-      color: #00d4aa;
-    }
-    .status.stopped {
-      background: rgba(255, 68, 68, 0.15);
-      border: 1px solid rgba(255, 68, 68, 0.3);
-      color: #ff4444;
-    }
-    .status-indicator {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .status.running .status-indicator {
-      background: #00d4aa;
-      box-shadow: 0 0 8px #00d4aa;
-    }
-    .status.stopped .status-indicator {
-      background: #ff4444;
-    }
-    .setting {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 0;
-      border-bottom: 1px solid #2a2a4a;
-    }
-    .setting:last-child {
-      border-bottom: none;
-    }
-    .setting-label {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .setting-title {
-      font-size: 13px;
-      font-weight: 500;
-      color: #eaeaea;
-    }
-    .setting-desc {
-      font-size: 11px;
-      color: #888;
-    }
-    .toggle {
-      position: relative;
-      width: 44px;
-      height: 24px;
-      background: #333;
-      border-radius: 12px;
-      border: none;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    .toggle.active {
-      background: #00d4aa;
-    }
-    .toggle::after {
-      content: '';
-      position: absolute;
-      top: 2px;
-      left: 2px;
-      width: 20px;
-      height: 20px;
-      background: white;
-      border-radius: 50%;
-      transition: transform 0.2s;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-    }
-    .toggle.active::after {
-      transform: translateX(20px);
-    }
-    .btn {
-      width: 100%;
-      padding: 10px 16px;
-      margin-top: 16px;
-      background: linear-gradient(135deg, #00d4aa, #007bff);
-      border: none;
-      border-radius: 8px;
-      color: #0a0a1a;
-      font-weight: 600;
-      font-size: 13px;
-      cursor: pointer;
-      transition: opacity 0.2s, transform 0.1s;
-    }
-    .btn:hover {
-      opacity: 0.9;
-    }
-    .btn:active {
-      transform: scale(0.98);
-    }
-    .btn.secondary {
-      background: transparent;
-      border: 1px solid #3a3a5a;
-      color: #aaa;
-    }
-    .footer {
-      margin-top: 16px;
-      padding-top: 12px;
-      border-top: 1px solid #2a2a4a;
-      font-size: 11px;
-      color: #666;
-      text-align: center;
-    }
-    .footer a {
-      color: #00d4aa;
-      text-decoration: none;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="logo">B</div>
-      <h1>Bystro Accelerator</h1>
-    </div>
-
-    <div id="status" class="status stopped">
-      <div class="status-indicator"></div>
-      <span id="status-text">Checking daemon...</span>
-    </div>
-
-    <div class="setting">
-      <div class="setting-label">
-        <span class="setting-title">Auto-intercept downloads</span>
-        <span class="setting-desc">Automatically send downloads to Bystro</span>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bystro Download Accelerator</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        width: 320px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #1a1a2e;
+        color: #eaeaea;
+      }
+      .container {
+        padding: 16px;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #2a2a4a;
+      }
+      .logo {
+        width: 36px;
+        height: 36px;
+        background: linear-gradient(135deg, #00d4aa, #007bff);
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        font-size: 16px;
+        color: #0a0a1a;
+      }
+      h1 {
+        font-size: 16px;
+        font-weight: 600;
+        color: #fff;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 16px;
+        font-size: 13px;
+      }
+      .status.running {
+        background: rgba(0, 212, 170, 0.15);
+        border: 1px solid rgba(0, 212, 170, 0.3);
+        color: #00d4aa;
+      }
+      .status.stopped {
+        background: rgba(255, 68, 68, 0.15);
+        border: 1px solid rgba(255, 68, 68, 0.3);
+        color: #ff4444;
+      }
+      .status-indicator {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .status.running .status-indicator {
+        background: #00d4aa;
+        box-shadow: 0 0 8px #00d4aa;
+      }
+      .status.stopped .status-indicator {
+        background: #ff4444;
+      }
+      .setting {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 0;
+        border-bottom: 1px solid #2a2a4a;
+      }
+      .setting:last-child {
+        border-bottom: none;
+      }
+      .setting-label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .setting-title {
+        font-size: 13px;
+        font-weight: 500;
+        color: #eaeaea;
+      }
+      .setting-desc {
+        font-size: 11px;
+        color: #888;
+      }
+      .toggle {
+        position: relative;
+        width: 44px;
+        height: 24px;
+        background: #333;
+        border-radius: 12px;
+        border: none;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      .toggle.active {
+        background: #00d4aa;
+      }
+      .toggle::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 20px;
+        height: 20px;
+        background: white;
+        border-radius: 50%;
+        transition: transform 0.2s;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      }
+      .toggle.active::after {
+        transform: translateX(20px);
+      }
+      .btn {
+        width: 100%;
+        padding: 10px 16px;
+        margin-top: 16px;
+        background: linear-gradient(135deg, #00d4aa, #007bff);
+        border: none;
+        border-radius: 8px;
+        color: #0a0a1a;
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+        transition:
+          opacity 0.2s,
+          transform 0.1s;
+      }
+      .btn:hover {
+        opacity: 0.9;
+      }
+      .btn:active {
+        transform: scale(0.98);
+      }
+      .btn.secondary {
+        background: transparent;
+        border: 1px solid #3a3a5a;
+        color: #aaa;
+      }
+      .footer {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #2a2a4a;
+        font-size: 11px;
+        color: #666;
+        text-align: center;
+      }
+      .footer a {
+        color: #00d4aa;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <div class="logo">B</div>
+        <h1>Bystro Accelerator</h1>
       </div>
-      <button id="toggle-auto" class="toggle" aria-label="Auto-intercept"></button>
-    </div>
 
-    <div class="setting">
-      <div class="setting-label">
-        <span class="setting-title">Minimum file size</span>
-        <span class="setting-desc">Only accelerate files larger than this</span>
+      <div id="status" class="status stopped">
+        <div class="status-indicator"></div>
+        <span id="status-text">Checking daemon...</span>
       </div>
-      <select id="min-size" style="padding: 6px 10px; background: #222; border: 1px solid #3a3a5a; border-radius: 6px; color: #eaeaea; font-size: 12px;">
-        <option value="0">All files</option>
-        <option value="1048576" selected>1 MB</option>
-        <option value="10485760">10 MB</option>
-        <option value="104857600">100 MB</option>
-      </select>
+
+      <div class="setting">
+        <div class="setting-label">
+          <span class="setting-title">Auto-intercept downloads</span>
+          <span class="setting-desc">Automatically send downloads to Bystro</span>
+        </div>
+        <button id="toggle-auto" class="toggle" aria-label="Auto-intercept"></button>
+      </div>
+
+      <div class="setting">
+        <div class="setting-label">
+          <span class="setting-title">Minimum file size</span>
+          <span class="setting-desc">Only accelerate files larger than this</span>
+        </div>
+        <select
+          id="min-size"
+          style="
+            padding: 6px 10px;
+            background: #222;
+            border: 1px solid #3a3a5a;
+            border-radius: 6px;
+            color: #eaeaea;
+            font-size: 12px;
+          "
+        >
+          <option value="0">All files</option>
+          <option value="1048576" selected>1 MB</option>
+          <option value="10485760">10 MB</option>
+          <option value="104857600">100 MB</option>
+        </select>
+      </div>
+
+      <div class="setting" style="flex-direction: column; align-items: stretch; gap: 8px">
+        <div class="setting-label">
+          <span class="setting-title">Send a link to Bystro</span>
+          <span class="setting-desc">For sites where automatic interception is blocked</span>
+        </div>
+        <input
+          type="url"
+          id="send-url"
+          placeholder="https://example.com/file.zip"
+          style="
+            padding: 8px 10px;
+            background: #222;
+            border: 1px solid #3a3a5a;
+            border-radius: 6px;
+            color: #eaeaea;
+            font-size: 12px;
+          "
+        />
+        <button id="send-btn" class="btn">Send to Bystro</button>
+        <span id="send-result" class="setting-desc" role="status"></span>
+      </div>
+      <button id="open-options" class="btn secondary">Settings</button>
+
+      <div class="footer">
+        <a href="https://github.com/jswithpreston/Bystro" target="_blank">GitHub</a> •
+        <a href="#" id="report-issue">Report Issue</a>
+      </div>
     </div>
 
-    <button id="open-app" class="btn">Open Bystro App</button>
-    <button id="open-options" class="btn secondary">Settings</button>
-
-    <div class="footer">
-      <a href="https://github.com/jswithpreston/Bystro" target="_blank">GitHub</a> •
-      <a href="#" id="report-issue">Report Issue</a>
-    </div>
-  </div>
-
-  <script src="popup.js"></script>
-</body>
+    <script src="lib.js"></script>
+    <script src="popup.js"></script>
+  </body>
 </html>

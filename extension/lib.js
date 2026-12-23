@@ -1,0 +1,158 @@
+// Bystro extension: pure helpers shared by the background worker, popup and options page.
+// No browser APIs are touched here, so everything is unit-testable under Node
+// (see test/lib.test.mjs). Loaded as a classic script (importScripts / <script>) in the
+// browser, where it exposes `BystroLib`, and via require() under Node.
+(function (root) {
+  "use strict";
+
+  const RPC_URL = "http://127.0.0.1:18442";
+  const MAX_DISABLED_DOMAINS = 200; // keeps chrome.storage.sync well inside its quota
+  const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+  const DEFAULT_SETTINGS = Object.freeze({
+    disabledDomains: [],
+    autoIntercept: true,
+    minFileSize: 1024 * 1024, // 1 MB; 0 means "intercept everything"
+    sendCookies: false, // opt-in: needs the optional all-sites permission
+  });
+
+  function isDomain(d) {
+    return typeof d === "string" && d.length <= 253 && DOMAIN_RE.test(d);
+  }
+
+  // Turn whatever is in storage into a complete, well-typed settings object.
+  function normalizeSettings(stored) {
+    const s = stored || {};
+    const min = Number(s.minFileSize);
+    return {
+      disabledDomains: Array.isArray(s.disabledDomains)
+        ? s.disabledDomains.filter(isDomain).slice(0, MAX_DISABLED_DOMAINS)
+        : [],
+      autoIntercept: s.autoIntercept !== false,
+      // `??`-style: a stored 0 is a real choice ("all files"), not "unset".
+      minFileSize: Number.isFinite(min) && min >= 0 ? min : DEFAULT_SETTINGS.minFileSize,
+      sendCookies: s.sendCookies === true,
+    };
+  }
+
+  // Messages and pages may only change known keys with valid values.
+  function sanitizeSettingsUpdate(update) {
+    const out = {};
+    if (!update || typeof update !== "object") return out;
+    if (Array.isArray(update.disabledDomains)) {
+      out.disabledDomains = Array.from(
+        new Set(update.disabledDomains.map((d) => String(d).trim().toLowerCase()).filter(isDomain))
+      ).slice(0, MAX_DISABLED_DOMAINS);
+    }
+    if (typeof update.autoIntercept === "boolean") out.autoIntercept = update.autoIntercept;
+    if (typeof update.sendCookies === "boolean") out.sendCookies = update.sendCookies;
+    const min = Number(update.minFileSize);
+    if (update.minFileSize !== undefined && Number.isFinite(min) && min >= 0) {
+      out.minFileSize = Math.floor(min);
+    }
+    return out;
+  }
+
+  // Only plain web downloads can be accelerated; blob:, data:, file:, ftp: stay in the browser.
+  function isInterceptableUrl(url) {
+    try {
+      const u = new URL(url);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isDomainDisabled(url, disabledDomains) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return (disabledDomains || []).some((d) => host === d || host.endsWith("." + d));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // `/home/u/file.zip` or `C:\Users\u\file.zip` -> `file.zip`
+  function fileNameFromPath(p) {
+    if (typeof p !== "string") return "";
+    const parts = p.split(/[\\/]/);
+    return parts[parts.length - 1] || "";
+  }
+
+  // Decide whether a browser download should be handed to Bystro.
+  function interceptDecision(item, settings) {
+    if (!item || (item.state && item.state !== "in_progress"))
+      return { intercept: false, reason: "not in progress" };
+    const url = item.finalUrl || item.url;
+    if (!isInterceptableUrl(url)) return { intercept: false, reason: "unsupported scheme" };
+    if (!settings.autoIntercept) return { intercept: false, reason: "auto-intercept off" };
+    // Chrome reports -1 (or 0) when the size is unknown; unknown sizes are intercepted.
+    const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : 0;
+    if (size > 0 && size < settings.minFileSize)
+      return { intercept: false, reason: "below minimum size" };
+    if (isDomainDisabled(url, settings.disabledDomains))
+      return { intercept: false, reason: "domain disabled" };
+    return { intercept: true, reason: "" };
+  }
+
+  // Parameters for the daemon's `catch_download`. The size is deliberately NOT sent: the
+  // engine reads the real size from the server. Empty values are omitted.
+  function buildCatchParams(o) {
+    const p = { url: o.url };
+    if (o.filename) p.filename = o.filename;
+    if (o.referrer) p.referrer = o.referrer;
+    if (o.cookies) p.cookies = o.cookies;
+    if (o.userAgent) p.user_agent = o.userAgent;
+    return p;
+  }
+
+  // One authenticated JSON-RPC call. Never throws; resolves to
+  // { state: 'ok' | 'unauthorized' | 'unreachable' | 'error', result?, message? }.
+  async function rpc(method, params, token, fetchImpl) {
+    const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    let res;
+    try {
+      res = await doFetch(RPC_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ jsonrpc: "2.0", method, params: params || {}, id: Date.now() }),
+      });
+    } catch (e) {
+      return { state: "unreachable", message: "Bystro is not running" };
+    }
+    if (res.status === 401) return { state: "unauthorized", message: "Not paired with Bystro" };
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      /* fall through */
+    }
+    if (!res.ok) {
+      return {
+        state: "error",
+        message: (data && data.error && (data.error.message || data.error)) || "HTTP " + res.status,
+      };
+    }
+    if (data && data.error) return { state: "error", message: data.error.message || "RPC error" };
+    return { state: "ok", result: data ? data.result : undefined };
+  }
+
+  const api = {
+    RPC_URL,
+    MAX_DISABLED_DOMAINS,
+    DEFAULT_SETTINGS,
+    isDomain,
+    normalizeSettings,
+    sanitizeSettingsUpdate,
+    isInterceptableUrl,
+    isDomainDisabled,
+    fileNameFromPath,
+    interceptDecision,
+    buildCatchParams,
+    rpc,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.BystroLib = api;
+})(typeof self !== "undefined" ? self : this);
