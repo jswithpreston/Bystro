@@ -47,7 +47,14 @@ export default tseslint.config(
     rules: { "@typescript-eslint/no-unused-vars": ["error", { caughtErrors: "none" }] },
   },
   {
-    files: ["extension/**/*.mjs", "e2e/**/*.mjs", "*.js", "*.mjs", "*.config.ts"],
+    files: [
+      "extension/**/*.mjs",
+      "e2e/**/*.mjs",
+      "scripts/**/*.mjs",
+      "*.js",
+      "*.mjs",
+      "*.config.ts",
+    ],
     languageOptions: { globals: globals.node },
   },
   {
