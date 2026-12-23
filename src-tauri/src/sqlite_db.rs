@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/001_initial.sql")),
     (2, include_str!("../migrations/002_download_state.sql")),
+    (
+        3,
+        include_str!("../migrations/003_constraints_and_checksum.sql"),
+    ),
 ];
 
 const MAX_LOG_ROWS: i64 = 500;
@@ -98,6 +102,10 @@ impl Database {
         // Connection-level pragmas (no-ops inside a transaction, so set them here).
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // WAL makes NORMAL durable enough (a crash can lose the last progress ticks only), and
+        // the busy timeout keeps a second handle from failing instantly on a short lock.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -204,6 +212,31 @@ impl Database {
         Ok(())
     }
 
+    /// Record the hash the finished file must match. `None` clears it. Callers pass a
+    /// validated lowercase hex SHA-256 (see `download_engine::normalize_sha256`).
+    pub fn set_expected_sha256(&self, id: &str, sha256: Option<&str>) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET expected_sha256 = ?1 WHERE id = ?2",
+            params![sha256, id],
+        )?;
+        Ok(())
+    }
+
+    /// The hash the finished file must match, if one was recorded. Kept off `DbDownloadItem`
+    /// so the shared row type (and its DTO conversions) stay unchanged.
+    pub fn get_expected_sha256(&self, id: &str) -> SqlResult<Option<String>> {
+        self.conn()
+            .query_row(
+                "SELECT expected_sha256 FROM downloads WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })
+    }
+
     pub fn set_total_size(&self, id: &str, total_size: u64) -> SqlResult<()> {
         self.conn().execute(
             "UPDATE downloads SET total_size = ?1 WHERE id = ?2",
@@ -285,6 +318,8 @@ impl Database {
     }
 
     /// Record segment progress and refresh the parent total in a single transaction.
+    /// A call that changes nothing writes nothing, and the parent row is only touched when
+    /// the recomputed total differs from the stored one.
     pub fn update_segment_progress(
         &self,
         download_id: &str,
@@ -294,16 +329,25 @@ impl Database {
     ) -> SqlResult<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "UPDATE segments SET downloaded = ?1, status = ?2 WHERE download_id = ?3 AND segment_id = ?4",
+        let changed = tx.execute(
+            "UPDATE segments SET downloaded = ?1, status = ?2
+             WHERE download_id = ?3 AND segment_id = ?4 AND (downloaded != ?1 OR status != ?2)",
             params![downloaded, status, download_id, segment_id],
         )?;
-        tx.execute(
-            "UPDATE downloads SET downloaded_bytes =
-                (SELECT COALESCE(SUM(downloaded), 0) FROM segments WHERE download_id = ?1)
-             WHERE id = ?1",
-            params![download_id],
-        )?;
+        if changed > 0 {
+            tx.execute(
+                "UPDATE downloads SET downloaded_bytes = ?2
+                 WHERE id = ?1 AND downloaded_bytes != ?2",
+                params![
+                    download_id,
+                    tx.query_row(
+                        "SELECT COALESCE(SUM(downloaded), 0) FROM segments WHERE download_id = ?1",
+                        params![download_id],
+                        |r| r.get::<_, u64>(0),
+                    )?
+                ],
+            )?;
+        }
         tx.commit()
     }
 
@@ -509,6 +553,109 @@ mod tests {
             db.log(&format!("m{i}")).unwrap();
         }
         assert!(db.get_recent_logs(10_000).unwrap().len() as i64 <= MAX_LOG_ROWS + 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn upgrades_a_populated_v2_database_to_v3_keeping_data() {
+        let path = std::env::temp_dir().join(format!("bystro-mig-{}.db", uuid::Uuid::new_v4()));
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')));",
+            )
+            .unwrap();
+            for (v, sql) in &MIGRATIONS[..2] {
+                conn.execute_batch(sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (?1)",
+                    params![v],
+                )
+                .unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO downloads (id,name,url,total_size,downloaded_bytes,status,priority,category,created_at,etag,error)
+                   VALUES ('a','a.bin','http://x/a',10,7,'paused','high','video','2024-01-01','\"e\"','boom'),
+                          ('b','b.bin','http://x/b',5,0,'weird','urgent','','2024-01-02',NULL,NULL);
+                 INSERT INTO segments (download_id,segment_id,start_byte,end_byte,downloaded,status)
+                   VALUES ('a',0,0,4,5,'completed'),('a',1,5,9,2,'active'),('b',0,0,4,0,'bogus');",
+            )
+            .unwrap();
+        }
+        let db = Database::init(path.to_str().unwrap()).unwrap();
+        let a = db.get_download("a").unwrap().unwrap();
+        assert_eq!(
+            (a.status.as_str(), a.priority.as_str(), a.category.as_str()),
+            ("paused", "high", "video")
+        );
+        assert_eq!(
+            (a.downloaded_bytes, a.etag.as_deref(), a.error.as_deref()),
+            (7, Some("\"e\""), Some("boom"))
+        );
+        assert!(db.get_expected_sha256("a").unwrap().is_none());
+        let b = db.get_download("b").unwrap().unwrap();
+        assert_eq!(
+            (b.status.as_str(), b.priority.as_str(), b.category.as_str()),
+            ("failed", "normal", "other")
+        );
+        let segs = db.get_segments("a").unwrap();
+        assert_eq!(segs.len(), 2);
+        assert_eq!((segs[1].downloaded, segs[1].status.as_str()), (2, "active"));
+        assert_eq!(db.get_segments("b").unwrap()[0].status, "idle");
+        // cascade and indexes still work
+        db.delete_download("a").unwrap();
+        assert!(db.get_segments("a").unwrap().is_empty());
+        let conn = db.conn();
+        let idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_segments_download','idx_downloads_status','idx_downloads_created')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 3);
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn check_constraints_reject_bad_values() {
+        let (db, path) = temp_db();
+        db.insert_download(&new_dl("a")).unwrap();
+        assert!(db.update_status("a", "exploding").is_err());
+        let conn = db.conn();
+        assert!(conn
+            .execute(
+                "UPDATE downloads SET priority = 'urgent' WHERE id = 'a'",
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute("UPDATE downloads SET category = '  ' WHERE id = 'a'", [])
+            .is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unchanged_progress_writes_nothing_and_expected_sha_round_trips() {
+        let (db, path) = temp_db();
+        db.insert_download(&new_dl("a")).unwrap();
+        db.replace_segments(
+            "a",
+            &[SegmentRange {
+                id: 0,
+                start_byte: 0,
+                end_byte: 9,
+            }],
+        )
+        .unwrap();
+        db.update_segment_progress("a", 0, 4, "active").unwrap();
+        let before = db.conn().total_changes();
+        db.update_segment_progress("a", 0, 4, "active").unwrap();
+        assert_eq!(db.conn().total_changes(), before);
+        db.set_expected_sha256("a", Some("ab")).unwrap();
+        assert_eq!(db.get_expected_sha256("a").unwrap().as_deref(), Some("ab"));
         let _ = std::fs::remove_file(&path);
     }
 }

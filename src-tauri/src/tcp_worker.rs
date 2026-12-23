@@ -27,6 +27,25 @@ pub enum WorkerEnd {
     Cancelled,
 }
 
+/// The server's copy no longer matches the one we started with (a ranged request was answered
+/// with 200, or an `If-Range` / precondition failed). The engine matches on this type to
+/// discard the partial file and restart cleanly.
+#[derive(Debug)]
+pub struct FileChanged(pub String);
+
+impl std::fmt::Display for FileChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the file on the server changed ({})", self.0)
+    }
+}
+
+impl std::error::Error for FileChanged {}
+
+/// True when `e` (or anything it wraps) is a [`FileChanged`].
+pub fn is_file_changed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<FileChanged>().is_some())
+}
+
 enum AttemptError {
     Retry(anyhow::Error, Option<Duration>),
     Fatal(anyhow::Error),
@@ -116,10 +135,19 @@ impl TcpWorker {
         }
     }
 
-    fn persist(&self, db: &Database, written: u64, status: &str) {
-        if let Err(e) =
-            db.update_segment_progress(&self.download_id, self.segment_id, written, status)
-        {
+    /// Persist progress off the async threads: SQLite calls block on the connection lock and
+    /// on disk, which would otherwise stall every other worker sharing the runtime thread.
+    async fn persist(&self, db: &Database, written: u64, status: &'static str) {
+        let (db, id, seg) = (db.clone(), self.download_id.clone(), self.segment_id);
+        let res = tokio::task::spawn_blocking(move || {
+            db.update_segment_progress(&id, seg, written, status)
+        })
+        .await;
+        let res = match res {
+            Ok(r) => r.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = res {
             tracing::warn!(
                 "Failed to persist progress for [{}-{}]: {}",
                 self.download_id,
@@ -131,12 +159,17 @@ impl TcpWorker {
 
     /// Only strong ETags (or HTTP dates) are valid in `If-Range` (RFC 9110 section 13.1.5).
     fn if_range_value(&self) -> Option<HeaderValue> {
-        let v = match (&self.etag, &self.last_modified) {
-            (Some(e), _) if !e.starts_with("W/") => e.as_str(),
-            (_, Some(lm)) => lm.as_str(),
-            _ => return None,
-        };
-        HeaderValue::from_str(v).ok()
+        let strong_etag = self
+            .etag
+            .as_deref()
+            .filter(|e| !e.starts_with("W/"))
+            .and_then(|e| HeaderValue::from_str(e).ok());
+        // A weak or unusable ETag (odd bytes) falls back to Last-Modified when there is one.
+        strong_etag.or_else(|| {
+            self.last_modified
+                .as_deref()
+                .and_then(|lm| HeaderValue::from_str(lm).ok())
+        })
     }
 
     async fn attempt(
@@ -152,7 +185,7 @@ impl TcpWorker {
         }
         if let Some(len) = self.expected_len {
             if *written >= len {
-                self.persist(db, *written, "completed");
+                self.persist(db, *written, "completed").await;
                 return Ok(WorkerEnd::Done);
             }
         }
@@ -191,9 +224,9 @@ impl TcpWorker {
         } else if status == StatusCode::OK && !self.ranged {
             // full body, as expected
         } else if status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT {
-            return Err(Fatal(anyhow!(
-                "server ignored the range request (HTTP {status}); the file may have changed on the server"
-            )));
+            return Err(Fatal(anyhow::Error::new(FileChanged(format!(
+                "server answered HTTP {status} and ignored the range request"
+            )))));
         } else if status == StatusCode::RANGE_NOT_SATISFIABLE {
             return Err(Fatal(anyhow!(
                 "range not satisfiable (416) for bytes={}-{}",
@@ -201,9 +234,9 @@ impl TcpWorker {
                 self.end_byte
             )));
         } else if status == StatusCode::PRECONDITION_FAILED {
-            return Err(Fatal(anyhow!(
-                "file changed on server (412); delete and restart the download"
-            )));
+            return Err(Fatal(anyhow::Error::new(FileChanged(
+                "HTTP 412 precondition failed".to_string(),
+            ))));
         } else if status == StatusCode::TOO_MANY_REQUESTS
             || status == StatusCode::SERVICE_UNAVAILABLE
         {
@@ -239,7 +272,7 @@ impl TcpWorker {
             let item = tokio::select! {
                 _ = cancel.cancelled() => {
                     let _ = file.flush().await;
-                    self.persist(db, *written, "idle");
+                    self.persist(db, *written, "idle").await;
                     return Ok(WorkerEnd::Cancelled);
                 }
                 item = stream.next() => item,
@@ -248,7 +281,7 @@ impl TcpWorker {
                 None => break,
                 Some(Err(e)) => {
                     let _ = file.flush().await;
-                    self.persist(db, *written, "active");
+                    self.persist(db, *written, "active").await;
                     return Err(Retry(anyhow!("stream error: {e}"), None));
                 }
                 Some(Ok(c)) => c,
@@ -280,7 +313,7 @@ impl TcpWorker {
                 break;
             }
             if unflushed >= FLUSH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
-                self.persist(db, *written, "active");
+                self.persist(db, *written, "active").await;
                 unflushed = 0;
                 last_flush = Instant::now();
             }
@@ -293,14 +326,14 @@ impl TcpWorker {
 
         if let Some(len) = self.expected_len {
             if *written < len {
-                self.persist(db, *written, "active");
+                self.persist(db, *written, "active").await;
                 return Err(Retry(
                     anyhow!("short body: received {} of {} bytes", *written, len),
                     None,
                 ));
             }
         }
-        self.persist(db, *written, "completed");
+        self.persist(db, *written, "completed").await;
         tracing::debug!(
             "Worker [{}-{}] completed: {} bytes",
             self.download_id,
@@ -323,6 +356,56 @@ mod tests {
         assert_eq!(parse_content_range("items 0-1/2"), None);
         assert_eq!(parse_content_range(""), None);
         assert_eq!(parse_content_range("bytes a-b/c"), None);
+    }
+
+    fn worker(etag: Option<&str>, lm: Option<&str>) -> TcpWorker {
+        TcpWorker {
+            download_id: "d".into(),
+            segment_id: 0,
+            url: "http://x/".into(),
+            start_byte: 0,
+            end_byte: 9,
+            ranged: true,
+            expected_len: Some(10),
+            initial: 0,
+            client: Arc::new(reqwest::Client::new()),
+            output_path: PathBuf::new(),
+            etag: etag.map(str::to_string),
+            last_modified: lm.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn if_range_uses_strong_etag_only() {
+        let lm = "Wed, 21 Oct 2015 07:28:00 GMT";
+        assert_eq!(
+            worker(Some("\"v1\""), Some(lm)).if_range_value().unwrap(),
+            "\"v1\""
+        );
+        // weak ETag must not be sent; Last-Modified is the fallback, else nothing
+        assert_eq!(
+            worker(Some("W/\"v1\""), Some(lm)).if_range_value().unwrap(),
+            lm
+        );
+        assert!(worker(Some("W/\"v1\""), None).if_range_value().is_none());
+        assert!(worker(None, None).if_range_value().is_none());
+    }
+
+    #[test]
+    fn odd_etag_bytes_do_not_break_if_range() {
+        let lm = "Wed, 21 Oct 2015 07:28:00 GMT";
+        for bad in ["\"a\nb\"", "\"a\u{7f}\"", "\"\u{0}\""] {
+            assert_eq!(worker(Some(bad), Some(lm)).if_range_value().unwrap(), lm);
+            assert!(worker(Some(bad), None).if_range_value().is_none());
+        }
+    }
+
+    #[test]
+    fn file_changed_is_detectable_through_context() {
+        let e = anyhow::Error::new(FileChanged("x".into())).context("outer");
+        assert!(is_file_changed(&e));
+        assert!(!is_file_changed(&anyhow!("other")));
+        assert!(e.to_string().contains("outer"));
     }
 
     #[test]
