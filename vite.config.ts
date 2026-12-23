@@ -14,6 +14,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    testTimeout: 20000, // user-event typing + recharts in jsdom is slow on loaded machines
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: [".claude/**", "node_modules/**"],

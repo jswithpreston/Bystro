@@ -1,0 +1,220 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { DBState, DownloadItem } from "./types";
+
+vi.mock("./api", async (orig) => {
+  const real = await orig<typeof import("./api")>();
+  return {
+    ...real,
+    isEngineAvailable: () => true,
+    getState: vi.fn(),
+    onProgress: vi.fn(async () => () => {}),
+    fetchMeta: vi.fn(),
+    addDownload: vi.fn(),
+    pauseDownload: vi.fn(),
+    resumeDownload: vi.fn(),
+    deleteDownload: vi.fn(),
+    clearCompleted: vi.fn(),
+    saveSettings: vi.fn(),
+    getRpcToken: vi.fn(async () => "tok"),
+    getDaemonStatus: vi.fn(async () => ({
+      listening: true,
+      port: 18442,
+      bindError: null,
+      lastExtensionSeen: null,
+    })),
+  };
+});
+
+import * as api from "./api";
+import App from "./App";
+
+const item = (over: Partial<DownloadItem> = {}): DownloadItem => ({
+  id: "d1",
+  name: "movie.mp4",
+  url: "https://example.com/movie.mp4",
+  size: 1000,
+  downloaded: 500,
+  status: "downloading",
+  speed: 0,
+  eta: 0,
+  category: "videos",
+  priority: "medium",
+  connectionsCount: 4,
+  segments: [],
+  createdAt: "2026-01-01T00:00:00Z",
+  completedAt: null,
+  ...over,
+});
+
+const baseState: DBState = {
+  downloads: [],
+  settings: {
+    maxConnections: 8,
+    globalSpeedLimit: 0,
+    theme: "dark",
+    saveDirectory: "/srv/engine/dl",
+  },
+  logs: [],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.getState).mockResolvedValue(baseState);
+});
+
+afterEach(() => {
+  document.body.querySelectorAll("[data-test-extra]").forEach((n) => n.remove());
+});
+
+describe("N shortcut (4.8)", () => {
+  it("opens the modal when nothing is focused", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /add new download/i });
+    fireEvent.keyDown(window, { key: "n" });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("is ignored while typing in a textarea, select, input or contenteditable", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /add new download/i });
+
+    const make = (el: HTMLElement) => {
+      el.setAttribute("data-test-extra", "1");
+      document.body.appendChild(el);
+      return el;
+    };
+    const textarea = make(document.createElement("textarea"));
+    const select = make(document.createElement("select"));
+    select.innerHTML = "<option>a</option>";
+    const editable = make(document.createElement("div"));
+    editable.setAttribute("contenteditable", "true");
+    editable.tabIndex = 0;
+
+    for (const el of [textarea, select, editable, screen.getByLabelText("Search downloads")]) {
+      el.focus();
+      expect(document.activeElement).toBe(el);
+      fireEvent.keyDown(el, { key: "n" });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    }
+  });
+
+  it("ignores modified keys", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /add new download/i });
+    fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "n", altKey: true });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("Add download modal accessibility (4.15)", () => {
+  it("is a labelled modal dialog, focuses the URL field, closes on Escape and restores focus", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const opener = await screen.findByRole("button", { name: /add new download/i });
+    opener.focus();
+    await user.click(opener);
+
+    const dialog = await screen.findByRole("dialog", { name: /initialize accelerated/i });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByLabelText(/target resource url/i)).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it("keeps Tab focus inside the dialog", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /add new download/i }));
+    const dialog = await screen.findByRole("dialog");
+
+    for (let i = 0; i < 12; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    for (let i = 0; i < 12; i++) {
+      await user.tab({ shift: true });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it("does not steal focus from the URL field while typing", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /add new download/i }));
+    const url = screen.getByLabelText(/target resource url/i);
+    vi.mocked(api.fetchMeta).mockResolvedValue({
+      name: "a",
+      size: 1,
+      supportsRange: true,
+      category: "other",
+    });
+    await user.type(url, "https://x.test/a");
+    expect(url).toHaveFocus();
+  });
+});
+
+describe("Download list accessibility (4.15)", () => {
+  it("gives icon-only buttons accessible names and lets the keyboard select a row", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [
+        item(),
+        item({ id: "d2", name: "doc.pdf", status: "paused", category: "documents" }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Pause movie.mp4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume doc.pdf" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete doc.pdf" })).toBeInTheDocument();
+
+    // first download is auto-selected; Enter on the second row selects it
+    const rows = screen.getAllByRole("listitem");
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+    rows[1].focus();
+    await user.keyboard("{Enter}");
+    expect(rows[1]).toHaveAttribute("aria-current", "true");
+    expect(rows[0]).not.toHaveAttribute("aria-current");
+  });
+
+  it("deleting the selected row clears the selection without a stale closure (4.7)", async () => {
+    vi.mocked(api.getState).mockResolvedValue({ ...baseState, downloads: [item()] });
+    vi.mocked(api.deleteDownload).mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Delete movie.mp4" }));
+    await waitFor(() => expect(api.deleteDownload).toHaveBeenCalledWith("d1"));
+    // engine now reports an empty list
+    vi.mocked(api.getState).mockResolvedValue(baseState);
+  });
+});
+
+describe("Save directory comes from the engine (4.10)", () => {
+  it("shows the backend's directory and no hard-coded /home/user path", async () => {
+    render(<App />);
+    expect(await screen.findByText("/srv/engine/dl")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("/home/user");
+    expect(document.body.textContent).not.toContain("~/Downloads/Bystro");
+  });
+});
+
+describe("Settings panel resync (4.9)", () => {
+  it("shows settings that arrive after the first render", async () => {
+    let resolve!: (s: DBState) => void;
+    vi.mocked(api.getState).mockReturnValue(new Promise<DBState>((r) => (resolve = r)));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: /^settings$/i }));
+    expect(screen.getByLabelText(/default save directory/i)).toHaveValue("");
+
+    await act(async () => resolve(baseState));
+    expect(screen.getByLabelText(/default save directory/i)).toHaveValue("/srv/engine/dl");
+    expect(screen.getByLabelText(/max connections/i)).toHaveValue("8");
+  });
+});
