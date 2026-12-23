@@ -1,13 +1,20 @@
 import { Sliders } from "lucide-react";
+import { isQueued } from "../api";
 import type { DownloadItem } from "../types";
 import { SegmentVisualizer } from "./SegmentVisualizer";
 
 export function DownloadDetails({
   item,
   logs,
+  onOpen,
+  onReveal,
+  onRetry,
 }: {
   item: DownloadItem | undefined;
   logs: string[];
+  onOpen: (id: string) => void;
+  onReveal: (id: string) => void;
+  onRetry: (id: string) => void;
 }) {
   return (
     <div className="hidden xl:block w-[460px] border-l border-zinc-900 overflow-y-auto p-6 bg-[#0c0c0e]/30 shrink-0">
@@ -34,6 +41,41 @@ export function DownloadDetails({
               <span className="text-zinc-200 font-mono">{item.size.toLocaleString()} Bytes</span>
             </div>
           </div>
+
+          {(isQueued(item) || item.status === "failed" || item.status === "completed") && (
+            <div className="p-3 bg-zinc-900/40 rounded-lg border border-zinc-850 text-xs space-y-2">
+              {isQueued(item) && <p className="text-sky-300">Queued: waiting for a free slot.</p>}
+              {item.status === "failed" && (
+                <>
+                  <p className="text-rose-300 select-text" role="alert">
+                    Failed: {item.error ?? "unknown error"}
+                  </p>
+                  <button
+                    onClick={() => onRetry(item.id)}
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-zinc-200 cursor-pointer"
+                  >
+                    Retry download
+                  </button>
+                </>
+              )}
+              {item.status === "completed" && (
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => onOpen(item.id)}
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-zinc-200 cursor-pointer"
+                  >
+                    Open file
+                  </button>
+                  <button
+                    onClick={() => onReveal(item.id)}
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-zinc-200 cursor-pointer"
+                  >
+                    Show file in folder
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <SegmentVisualizer item={item} logs={logs} />
         </div>

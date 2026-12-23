@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../api";
 import type { AppSettings, DBState } from "../types";
+
+const LOG_THROTTLE_MS = 2000;
 
 // saveDirectory is empty until the engine reports its real (OS downloads) default.
 const INITIAL: DBState = {
@@ -15,6 +17,10 @@ export function useDownloads() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedId;
+  const lastLogFetch = useRef(0);
+
   const reportError = useCallback((err: unknown) => setErrorMsg(api.errorMessage(err)), []);
 
   const refresh = useCallback(async () => {
@@ -27,6 +33,22 @@ export function useDownloads() {
       reportError(err);
     }
   }, [reportError]);
+
+  // Newest-last log lines (the engine returns newest first). Failures are non-fatal.
+  const refreshLogs = useCallback(async () => {
+    lastLogFetch.current = Date.now();
+    try {
+      const lines = await api.getLogs(200);
+      setState((prev) => ({ ...prev, logs: [...lines].reverse() }));
+    } catch (err) {
+      reportError(err);
+    }
+  }, [reportError]);
+
+  // Logs are fetched when the selected download changes
+  useEffect(() => {
+    if (selectedId && api.isEngineAvailable()) refreshLogs();
+  }, [selectedId, refreshLogs]);
 
   // Initial load, then live snapshots pushed by the engine (no polling)
   useEffect(() => {
@@ -42,12 +64,9 @@ export function useDownloads() {
     api
       .onProgress((downloads) => {
         setState((prev) => ({ ...prev, downloads }));
-        // refresh logs when something finishes or fails
-        if (downloads.some((d) => d.status === "completed" || d.status === "failed")) {
-          api
-            .getState()
-            .then((data) => setState((prev) => ({ ...prev, logs: data.logs })))
-            .catch(() => {});
+        // and on progress events, throttled to once per LOG_THROTTLE_MS, while a download is selected
+        if (selectedRef.current && Date.now() - lastLogFetch.current >= LOG_THROTTLE_MS) {
+          refreshLogs();
         }
       })
       .then((fn) => {
@@ -59,7 +78,7 @@ export function useDownloads() {
       cancelled = true;
       unlisten?.();
     };
-  }, [refresh, reportError]);
+  }, [refresh, refreshLogs, reportError]);
 
   const act = useCallback(
     async (fn: () => Promise<unknown>, after?: () => void) => {
@@ -89,6 +108,9 @@ export function useDownloads() {
         () => api.deleteDownload(id),
         () => setSelectedId((prev) => (prev === id ? null : prev))
       ),
+    open: (id: string) => act(() => api.openDownload(id)),
+    reveal: (id: string) => act(() => api.revealDownload(id)),
+    retry: (id: string) => act(() => api.retryDownload(id)),
     saveSettings: (s: AppSettings) => act(() => api.saveSettings(s)),
     clearCompleted: () => act(() => api.clearCompleted()),
   };

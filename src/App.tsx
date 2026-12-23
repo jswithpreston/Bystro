@@ -101,9 +101,18 @@ export default function App() {
                 onPause={dl.pause}
                 onResume={dl.resume}
                 onDelete={dl.remove}
+                onOpen={dl.open}
+                onReveal={dl.reveal}
+                onRetry={dl.retry}
                 onClearCompleted={dl.clearCompleted}
               />
-              <DownloadDetails item={selectedDownload} logs={state.logs} />
+              <DownloadDetails
+                item={selectedDownload}
+                logs={state.logs}
+                onOpen={dl.open}
+                onReveal={dl.reveal}
+                onRetry={dl.retry}
+              />
             </div>
           </div>
         )}
@@ -126,6 +135,7 @@ export default function App() {
               settings={state.settings}
               onSaveSettings={dl.saveSettings}
               onClearCompleted={dl.clearCompleted}
+              onError={dl.reportError}
             />
           </div>
         )}
