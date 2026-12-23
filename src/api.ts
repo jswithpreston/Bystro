@@ -39,6 +39,11 @@ export const addDownload = (req: NewDownload) => invoke<string>("add_download", 
 export const pauseDownload = (id: string) => invoke<void>("pause_download", { id });
 export const resumeDownload = (id: string) => invoke<void>("resume_download", { id });
 export const deleteDownload = (id: string) => invoke<void>("delete_download", { id });
+export const openDownload = (id: string) => invoke<void>("open_download", { id });
+export const revealDownload = (id: string) => invoke<void>("reveal_download", { id });
+export const retryDownload = (id: string) => invoke<void>("retry_download", { id });
+/** Most recent log lines from the engine, newest first. */
+export const getLogs = (limit = 200) => invoke<string[]>("get_logs", { limit });
 export const clearCompleted = () => invoke<number>("clear_completed");
 export const saveSettings = (settings: AppSettings) =>
   invoke<AppSettings>("save_settings", { settings });
@@ -47,3 +52,10 @@ export const aiOrganize = (prompt: string) => invoke<string>("ai_organize", { pr
 /** Subscribe to live download snapshots pushed by the engine. */
 export const onProgress = (cb: (downloads: DownloadItem[]) => void): Promise<UnlistenFn> =>
   listen<DownloadItem[]>("download://progress", (e) => cb(e.payload));
+
+/**
+ * The engine reports "queued" for downloads waiting for a free slot (maxSimultaneousDownloads).
+ * The shared DownloadItem type predates it, so compare through string here.
+ */
+export const isQueued = (d: Pick<DownloadItem, "status">): boolean =>
+  (d.status as string) === "queued";

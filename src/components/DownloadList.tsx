@@ -1,5 +1,16 @@
 import type { KeyboardEvent } from "react";
-import { Download, Play, Pause, Trash2, Activity, CheckCircle2 } from "lucide-react";
+import {
+  Download,
+  Play,
+  Pause,
+  Trash2,
+  Activity,
+  CheckCircle2,
+  FolderOpen,
+  ExternalLink,
+  RotateCcw,
+} from "lucide-react";
+import { isQueued } from "../api";
 import { formatSize, formatETA } from "../format";
 import type { DownloadItem } from "../types";
 import { CategoryIcon } from "./CategoryIcon";
@@ -12,6 +23,9 @@ interface DownloadListProps {
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onDelete: (id: string) => void;
+  onOpen: (id: string) => void;
+  onReveal: (id: string) => void;
+  onRetry: (id: string) => void;
   onClearCompleted: () => void;
 }
 
@@ -23,6 +37,9 @@ export function DownloadList({
   onPause,
   onResume,
   onDelete,
+  onOpen,
+  onReveal,
+  onRetry,
   onClearCompleted,
 }: DownloadListProps) {
   return (
@@ -52,6 +69,9 @@ export function DownloadList({
               onPause={onPause}
               onResume={onResume}
               onDelete={onDelete}
+              onOpen={onOpen}
+              onReveal={onReveal}
+              onRetry={onRetry}
             />
           ))}
         </ul>
@@ -75,9 +95,23 @@ interface RowProps {
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onDelete: (id: string) => void;
+  onOpen: (id: string) => void;
+  onReveal: (id: string) => void;
+  onRetry: (id: string) => void;
 }
 
-function DownloadRow({ item, isSelected, onSelect, onPause, onResume, onDelete }: RowProps) {
+function DownloadRow({
+  item,
+  isSelected,
+  onSelect,
+  onPause,
+  onResume,
+  onDelete,
+  onOpen,
+  onReveal,
+  onRetry,
+}: RowProps) {
+  const queued = isQueued(item);
   const percent = item.size > 0 ? (item.downloaded / item.size) * 100 : 0;
 
   // keyboard operation: Enter / Space on the row itself selects it (not on its inner buttons)
@@ -121,7 +155,7 @@ function DownloadRow({ item, isSelected, onSelect, onPause, onResume, onDelete }
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-          {item.status === "downloading" ? (
+          {item.status === "downloading" || queued ? (
             <button
               onClick={() => onPause(item.id)}
               className="p-1.5 rounded bg-zinc-900 border border-zinc-850 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
@@ -129,6 +163,14 @@ function DownloadRow({ item, isSelected, onSelect, onPause, onResume, onDelete }
               aria-label={`Pause ${item.name}`}
             >
               <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          ) : item.status === "failed" ? (
+            <button
+              onClick={() => onRetry(item.id)}
+              className="px-2 py-1 rounded bg-zinc-900 border border-zinc-850 hover:border-zinc-700 text-zinc-300 text-[10px] font-mono flex items-center gap-1 transition-colors"
+              aria-label={`Retry ${item.name}`}
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" /> Retry
             </button>
           ) : item.status !== "completed" ? (
             <button
@@ -140,14 +182,30 @@ function DownloadRow({ item, isSelected, onSelect, onPause, onResume, onDelete }
               <Play className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
             </button>
           ) : (
-            <span
-              className="p-1 text-emerald-400 rounded-full bg-emerald-500/10"
-              title="Completed"
-              role="img"
-              aria-label="Completed"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-            </span>
+            <>
+              <span
+                className="p-1 text-emerald-400 rounded-full bg-emerald-500/10"
+                title="Completed"
+                role="img"
+                aria-label="Completed"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+              <button
+                onClick={() => onOpen(item.id)}
+                className="px-2 py-1 rounded bg-zinc-900 border border-zinc-850 hover:border-zinc-700 text-zinc-300 text-[10px] font-mono flex items-center gap-1 transition-colors"
+                aria-label={`Open ${item.name}`}
+              >
+                <ExternalLink className="w-3 h-3" aria-hidden="true" /> Open
+              </button>
+              <button
+                onClick={() => onReveal(item.id)}
+                className="px-2 py-1 rounded bg-zinc-900 border border-zinc-850 hover:border-zinc-700 text-zinc-300 text-[10px] font-mono flex items-center gap-1 transition-colors"
+                aria-label={`Show ${item.name} in folder`}
+              >
+                <FolderOpen className="w-3 h-3" aria-hidden="true" /> Show in folder
+              </button>
+            </>
           )}
 
           <button
@@ -203,6 +261,21 @@ function DownloadRow({ item, isSelected, onSelect, onPause, onResume, onDelete }
       {item.status === "completed" && item.completedAt && (
         <div className="flex items-center gap-2 mt-2.5 text-[10px] font-mono text-zinc-500">
           <span>Finished: {new Date(item.completedAt).toLocaleString()}</span>
+        </div>
+      )}
+
+      {queued && (
+        <div className="flex items-center gap-2 mt-2.5 text-[10px] font-mono text-zinc-500">
+          <span className="text-sky-300 bg-sky-500/10 px-1.5 rounded-sm border border-sky-500/30">
+            Queued
+          </span>
+          <span>Waiting for a free download slot</span>
+        </div>
+      )}
+
+      {item.status === "failed" && (
+        <div role="alert" className="mt-2.5 text-[10px] font-mono text-rose-300 select-text">
+          Failed: {item.error ?? "unknown error"}
         </div>
       )}
 

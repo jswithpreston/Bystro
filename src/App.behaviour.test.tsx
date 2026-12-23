@@ -17,6 +17,10 @@ vi.mock("./api", async (orig) => {
     deleteDownload: vi.fn(),
     clearCompleted: vi.fn(),
     saveSettings: vi.fn(),
+    openDownload: vi.fn(),
+    revealDownload: vi.fn(),
+    retryDownload: vi.fn(),
+    getLogs: vi.fn(async () => []),
     getRpcToken: vi.fn(async () => "tok"),
     getDaemonStatus: vi.fn(async () => ({
       listening: true,
@@ -216,5 +220,70 @@ describe("Settings panel resync (4.9)", () => {
     await act(async () => resolve(baseState));
     expect(screen.getByLabelText(/default save directory/i)).toHaveValue("/srv/engine/dl");
     expect(screen.getByLabelText(/max connections/i)).toHaveValue("8");
+  });
+});
+
+describe("download actions, queued and failed states (4.6)", () => {
+  it("finished rows have Open and Show in folder that call the engine", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [item({ status: "completed", downloaded: 1000 })],
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /^open movie\.mp4/i }));
+    expect(api.openDownload).toHaveBeenCalledWith("d1");
+    await user.click(screen.getByRole("button", { name: /show movie\.mp4 in folder/i }));
+    expect(api.revealDownload).toHaveBeenCalledWith("d1");
+  });
+
+  it("failed rows show the error and Retry calls retry_download", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [item({ status: "failed", error: "HTTP 503" })],
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    expect((await screen.findAllByText(/HTTP 503/)).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: /^retry movie\.mp4/i }));
+    expect(api.retryDownload).toHaveBeenCalledWith("d1");
+  });
+
+  it("shows command errors in the error banner", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [item({ status: "failed", error: "x" })],
+    });
+    vi.mocked(api.retryDownload).mockRejectedValueOnce("cannot retry now");
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /^retry movie\.mp4/i }));
+    expect(await screen.findByText("cannot retry now")).toBeInTheDocument();
+  });
+
+  it("shows queued distinctly: label, no speed or ETA", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [item({ status: "queued" as DownloadItem["status"], speed: 5e6, eta: 30 })],
+    });
+    render(<App />);
+    expect((await screen.findAllByText("Queued")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/ETA:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/parallel TCP links/)).not.toBeInTheDocument();
+  });
+
+  it("fetches logs when the selection changes and throttles on progress events", async () => {
+    let push: (d: DownloadItem[]) => void = () => {};
+    vi.mocked(api.onProgress).mockImplementation(async (cb) => {
+      push = cb;
+      return () => {};
+    });
+    vi.mocked(api.getLogs).mockResolvedValue(["newest", "oldest"]);
+    vi.mocked(api.getState).mockResolvedValue({ ...baseState, downloads: [item()] });
+    render(<App />);
+    await vi.waitFor(() => expect(api.getLogs).toHaveBeenCalledTimes(1));
+    act(() => push([item({ downloaded: 600 })]));
+    act(() => push([item({ downloaded: 700 })]));
+    expect(api.getLogs).toHaveBeenCalledTimes(1); // throttled
   });
 });

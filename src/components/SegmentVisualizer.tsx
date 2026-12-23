@@ -1,5 +1,6 @@
 import React from "react";
 import { DownloadItem, DownloadSegment } from "../types";
+import { isQueued } from "../api";
 import { Cpu, Activity, Server, Zap, RefreshCw, Layers } from "lucide-react";
 
 interface SegmentVisualizerProps {
@@ -51,7 +52,7 @@ export function SegmentVisualizer({ item, logs }: SegmentVisualizerProps) {
           </span>
           <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 flex items-center gap-1">
             <Activity className="w-3.5 h-3.5 text-emerald-400" />{" "}
-            {item.status === "downloading" ? "Active" : "Idle"}
+            {item.status === "downloading" ? "Active" : isQueued(item) ? "Queued" : "Idle"}
           </span>
         </div>
       </div>
