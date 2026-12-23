@@ -163,6 +163,25 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
     Ok(p)
 }
 
+/// File name for a download that was queued without one: `Content-Disposition`, then the
+/// last segment of the final URL (after redirects). Always passed through the sanitizer.
+fn name_from_probe(probe: &Probe) -> String {
+    if let Some(name) = probe
+        .content_disposition
+        .as_deref()
+        .and_then(crate::meta::parse_content_disposition)
+    {
+        let cleaned = sanitize_filename(&name);
+        if cleaned != "download.bin" || name.trim() == "download.bin" {
+            return cleaned;
+        }
+    }
+    match reqwest::Url::parse(&probe.final_url) {
+        Ok(u) => crate::security::name_from_url(&u),
+        Err(_) => sanitize_filename(""),
+    }
+}
+
 pub fn build_client() -> Result<reqwest::Client> {
     build_client_with(reqwest::header::HeaderMap::new())
 }
@@ -239,7 +258,7 @@ impl DownloadTask {
     }
 
     pub async fn execute(&self, db: &Database, cancel: CancellationToken) -> Result<Outcome> {
-        let row = db
+        let mut row = db
             .get_download(&self.id)?
             .ok_or_else(|| anyhow!("download {} not found", self.id))?;
         tokio::fs::create_dir_all(&self.temp_dir).await?;
@@ -257,6 +276,12 @@ impl DownloadTask {
             probe.accept_ranges,
             probe.etag
         );
+
+        if row.name.trim().is_empty() {
+            // Queued without a name (browser hand-off): take it from the server.
+            row.name = name_from_probe(&probe);
+            db.set_name(&self.id, &row.name)?;
+        }
 
         let stored = db.get_segments(&self.id)?;
         let resume = can_resume(
@@ -477,6 +502,39 @@ mod tests {
             true,
             true
         ));
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    fn probe(cd: Option<&str>, url: &str) -> Probe {
+        Probe {
+            final_url: url.into(),
+            content_disposition: cd.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn prefers_content_disposition_then_url() {
+        let p = probe(
+            Some("attachment; filename=\"a b.iso\""),
+            "https://x.test/get?id=7",
+        );
+        assert_eq!(name_from_probe(&p), "a b.iso");
+        let p = probe(None, "https://x.test/files/data.tar.gz?token=1");
+        assert_eq!(name_from_probe(&p), "data.tar.gz");
+    }
+
+    #[test]
+    fn hostile_disposition_is_sanitized() {
+        let p = probe(
+            Some("attachment; filename=\"../../etc/passwd\""),
+            "https://x.test/f",
+        );
+        assert_eq!(name_from_probe(&p), "passwd");
     }
 }
 

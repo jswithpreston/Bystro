@@ -1,0 +1,75 @@
+# Architecture
+
+```
+ Browser                      Bystro desktop app (Tauri)
+┌───────────┐  JSON-RPC   ┌──────────────────────────────────────────────┐
+│ extension │───────────▶│ rpc_daemon  127.0.0.1:18442 (token, Host,     │
+│ (MV3)     │  + token    │             Origin, size and rate limits)     │
+└───────────┘             │      │                                        │
+                          │      ▼                                        │
+┌───────────┐  Tauri IPC  │ download_manager ──▶ download_engine          │
+│ React UI  │◀───────────▶│  (task per          probe, plan segments,     │
+│           │  + events   │   download,          verify, hash, move       │
+└───────────┘             │   cancel tokens)         │                    │
+                          │                          ▼                    │
+                          │                    tcp_worker x N (ranges)    │
+                          │      all state ──▶ sqlite_db (WAL)            │
+                          └──────────────────────────────────────────────┘
+```
+
+## Components (`src-tauri/src`)
+
+| File | Role |
+|------|------|
+| `main.rs` | Starts Tauri, opens the DB, creates the token, starts the daemon and the progress emitter |
+| `rpc_daemon.rs` | Loopback JSON-RPC server for the extension, and `DaemonStatus` |
+| `download_manager.rs` | Owns running downloads: start, pause, resume, delete; holds per-download browser context in memory |
+| `download_engine.rs` | One download: probe the server, decide resume or restart, plan segments, run workers, hash, move into place |
+| `tcp_worker.rs` | One segment: ranged GET, retries, positioned writes, progress persistence |
+| `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
+| `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
+| `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
+| `sqlite_db.rs` | Persistence and embedded migrations |
+| `commands.rs`, `progress.rs`, `dto.rs`, `state.rs` | Tauri commands, progress events, UI-facing types, shared state |
+
+Frontend: `src/api.ts` is the only place that talks to Rust. `src/App.tsx` holds the UI and
+`src/components/` the panels.
+
+## Data flow of a browser download
+
+1. The extension sees a download, pauses the browser's copy and calls `catch_download` with
+   the final URL, optional file name, referrer, user agent and (opt-in) cookies.
+2. The daemon authenticates the request, validates the URL, sanitizes the name, inserts a row
+   and asks the manager to start it.
+3. The engine probes the server (HEAD, falling back to `Range: bytes=0-0`) for size, range
+   support, ETag and `Content-Disposition`, then creates segments.
+4. Workers download their ranges in parallel into `<app data>/partial/<id>.part`, saving
+   progress about every 512 KiB or second.
+5. On completion the engine checks the size, computes SHA-256, and moves the file into the
+   save directory under a collision-free name. The extension then removes the browser's copy.
+
+If the extension cannot reach Bystro or is not paired, it resumes the browser's own download.
+
+## Storage
+
+Per-user app data directory (Tauri `app_data_dir`): `bystro.db`, `rpc_token` (mode 0600) and
+`partial/`. Finished files go to the configured save directory (default `~/Downloads/Bystro`).
+
+### Schema (migrations in `src-tauri/migrations`)
+
+- `downloads`: `id`, `name`, `url`, `total_size`, `downloaded_bytes`, `status`
+  (`idle | queued | downloading | paused | completed | failed`), `priority`, `category`,
+  `connections_count`, `created_at`, `completed_at`, `etag`, `last_modified`, `checksum`,
+  `checksum_type`, `error`, `final_path`, `accept_ranges`
+- `segments`: `download_id` (cascade), `segment_id`, `start_byte`, `end_byte`, `downloaded`, `status`
+- `settings`: `key`, `value` (the app settings are one JSON document under key `app`)
+- `logs`: capped message log shown in the UI
+- `schema_version`: applied migrations
+
+Browser cookies are deliberately not stored anywhere.
+
+## Tests
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md). Rust tests live next to the code and in
+`src-tauri/tests/` (engine scenarios, daemon over HTTP); `e2e/` drives real Chromium with the
+extension against the headless `bystro-dev-daemon` binary.

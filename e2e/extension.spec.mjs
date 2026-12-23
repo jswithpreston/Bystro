@@ -28,7 +28,7 @@ test.beforeAll(async () => {
     requests.push({ url: req.url, range: req.headers.range, cookie: req.headers.cookie });
     if (req.url === "/") {
       res.setHeader("Content-Type", "text/html");
-      return res.end('<a id="dl" href="/big.bin">download</a>');
+      return res.end('<a id="dl" href="/get?id=7">download</a>');
     }
     const head = {
       "Content-Type": "application/octet-stream",

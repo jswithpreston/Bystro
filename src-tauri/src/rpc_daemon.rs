@@ -7,7 +7,7 @@
 
 use crate::download_engine::RequestContext;
 use crate::download_manager::DownloadManager;
-use crate::security::{clamp_connections, name_from_url, sanitize_filename, validate_url};
+use crate::security::{clamp_connections, sanitize_filename, validate_url};
 use crate::sqlite_db::{Database, NewDownload};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -267,7 +267,9 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
     let url = validate_url(raw_url).map_err(|e| (-32602, e))?;
     let name = match params.get("filename").and_then(Value::as_str) {
         Some(n) if !n.trim().is_empty() => sanitize_filename(n),
-        _ => name_from_url(&url),
+        // Unknown: leave empty so the engine names the file from the server's
+        // Content-Disposition (or the final URL) once it has probed the server.
+        _ => String::new(),
     };
     let id = uuid::Uuid::new_v4().to_string();
     let text = |key: &str| {

@@ -1,0 +1,30 @@
+# Security
+
+## Reporting a vulnerability
+
+Please do not open a public issue. Use GitHub's private vulnerability reporting on this
+repository (Security tab, "Report a vulnerability"). Include the version, steps to reproduce
+and the impact. You will get a first reply within a few days.
+
+## Threat model
+
+Bystro is a local desktop app. The main trust boundaries are:
+
+| Boundary | Untrusted input | Defences |
+|----------|-----------------|----------|
+| Browser to daemon (`127.0.0.1:18442`) | Any web page can send requests to localhost; DNS rebinding can make a hostile site look like `localhost` | Bearer token (constant-time compare, stored `0600`), `Host` must be `127.0.0.1` or `localhost` with the right port, `Origin` must be a browser-extension origin, `Content-Type: application/json`, 64 KiB body limit, 64 connection cap, 10 s header timeout |
+| Remote server to engine | File names, headers, redirects, range responses | File names reduced to one safe path component, saved only inside the save directory, existing files never overwritten, `Content-Range` checked, only `http` and `https` URLs |
+| Extension to daemon | URLs, cookies, referrer | Cookies are off by default, need an optional all-sites permission, are held in memory only and never logged or stored |
+| Model output to UI | AI Organizer text (feature currently disabled) | Escaped before display, never executed |
+
+## Known limits
+
+- Anything running as your user can read the pairing token file in the app data directory.
+- Downloads from private or loopback addresses are allowed, because downloading from a LAN
+  server is a legitimate use. Bystro does not block them.
+- The pairing token is shown in the app's Browser Integration tab. Treat it like a password.
+- Cookies are not persisted, so a logged-in download cannot resume after Bystro restarts.
+
+## Dependencies
+
+CI runs `cargo audit` and `npm audit --audit-level=high`.

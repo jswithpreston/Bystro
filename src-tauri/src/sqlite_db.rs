@@ -160,6 +160,15 @@ impl Database {
         Ok(())
     }
 
+    /// Name a download whose name was not known when it was queued.
+    pub fn set_name(&self, id: &str, name: &str) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_failed(&self, id: &str, message: &str) -> SqlResult<()> {
         self.conn().execute(
             "UPDATE downloads SET status = 'failed', error = ?1 WHERE id = ?2",

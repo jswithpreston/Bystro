@@ -75,7 +75,7 @@ impl Drop for Daemon {
 /// Serves `data` at any path, with range support.
 async fn file_server(data: Vec<u8>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/payload.bin", listener.local_addr().unwrap());
+    let url = format!("http://{}/get?id=7", listener.local_addr().unwrap());
     let data = Arc::new(data);
     tokio::spawn(async move {
         loop {
@@ -90,7 +90,11 @@ async fn file_server(data: Vec<u8>) -> String {
                         let total = data.len();
                         let b = Response::builder()
                             .header("Accept-Ranges", "bytes")
-                            .header("ETag", "\"x\"");
+                            .header("ETag", "\"x\"")
+                            .header(
+                                "Content-Disposition",
+                                "attachment; filename=\"server name.bin\"",
+                            );
                         let range = req
                             .headers()
                             .get("range")
@@ -303,4 +307,29 @@ async fn valid_catch_download_runs_to_a_finished_file() {
         data.len() as u64,
         "client-supplied size is ignored"
     );
+}
+
+#[tokio::test]
+async fn unnamed_download_is_named_from_the_server_not_the_url() {
+    let data: Vec<u8> = (0..1_200_000usize).map(|i| (i % 253) as u8).collect();
+    let url = file_server(data.clone()).await;
+    let d = Daemon::start().await;
+
+    // no "filename": the extension often does not know it yet
+    let v = d.rpc("catch_download", json!({ "url": url })).await;
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+
+    let mut row = d.db.get_download(&id).unwrap().unwrap();
+    for _ in 0..200 {
+        if row.status == "completed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        row = d.db.get_download(&id).unwrap().unwrap();
+    }
+    assert_eq!(row.status, "completed", "error: {:?}", row.error);
+    assert_eq!(row.name, "server name.bin");
+    let path = PathBuf::from(row.final_path.unwrap());
+    assert_eq!(path.file_name().unwrap(), "server name.bin");
+    assert_eq!(std::fs::read(path).unwrap(), data);
 }

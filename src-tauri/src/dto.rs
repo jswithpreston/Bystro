@@ -223,7 +223,11 @@ pub fn build_dtos(
                 .collect();
             DownloadDto {
                 id: r.id,
-                name: r.name,
+                name: if r.name.trim().is_empty() {
+                    "Resolving name...".to_string()
+                } else {
+                    r.name
+                },
                 url: r.url,
                 size: r.total_size,
                 downloaded: r.downloaded_bytes,
