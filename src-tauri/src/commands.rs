@@ -152,7 +152,7 @@ pub async fn get_rpc_token(state: State<'_, AppState>) -> Result<String, String>
 pub async fn daemon_status(
     state: State<'_, AppState>,
 ) -> Result<crate::rpc_daemon::DaemonStatusSnapshot, String> {
-    Ok(state.daemon.snapshot(18442))
+    Ok(state.daemon.snapshot(crate::rpc_daemon::RPC_PORT))
 }
 
 /// Open a finished file with the OS default application.

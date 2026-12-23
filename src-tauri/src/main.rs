@@ -6,14 +6,12 @@ use bystro_desktop::{
     download_manager::DownloadManager,
     dto::SpeedTracker,
     progress,
-    rpc_daemon::{self, DaemonStatus, RpcContext},
+    rpc_daemon::{self, DaemonStatus, RpcContext, RPC_PORT},
     sqlite_db::Database,
     state::AppState,
 };
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
-
-const RPC_ADDR: &str = "127.0.0.1:18442";
 
 fn main() {
     tracing_subscriber::fmt::init();
@@ -45,17 +43,18 @@ fn main() {
                 db: db.clone(),
                 manager: manager.clone(),
                 token: Arc::clone(&token),
-                port: 18442,
+                port: RPC_PORT,
                 status: Arc::clone(&daemon),
             };
+            let rpc_addr = format!("127.0.0.1:{RPC_PORT}");
             let bind_status = Arc::clone(&daemon);
             let log_db = db.clone();
             tauri::async_runtime::spawn(async move {
-                match rpc_daemon::bind(RPC_ADDR).await {
+                match rpc_daemon::bind(&rpc_addr).await {
                     Ok(listener) => rpc_daemon::serve(listener, ctx).await,
                     Err(e) => {
                         let msg = format!(
-                            "Browser extension daemon could not start on {RPC_ADDR}: {e}. Is another Bystro instance running?"
+                            "Browser extension daemon could not start on {rpc_addr}: {e}. Is another Bystro instance running?"
                         );
                         tracing::error!("{msg}");
                         bind_status.set_bind_error(msg.clone());

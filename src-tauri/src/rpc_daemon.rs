@@ -24,6 +24,9 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Loopback port the browser extension talks to (also fixed in its manifest).
+pub const RPC_PORT: u16 = 18442;
+
 const MAX_CONNECTIONS: usize = 64;
 
 /// What the UI can truthfully say about the daemon.
