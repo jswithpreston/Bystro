@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bystro
+GenericName=Download Accelerator
+Comment=Parallel download accelerator
+Exec=bystro-desktop %U
+Icon=bystro
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=download;accelerator;parallel;
+StartupWMClass=bystro-desktop
