@@ -43,6 +43,7 @@ Result: `"pong"`. Use it to test the token and reachability.
 | `referrer` | no | Used only if it is an http(s) URL |
 | `cookies` | no | Sent as `Cookie` on every request of this download. Memory only |
 | `user_agent` | no | Sent as `User-Agent` |
+| `sha256` | no | Expected SHA-256 (64 hex digits). A different hash fails the download and nothing is saved |
 
 Any `size` field is ignored: the engine reads the real size from the server.
 

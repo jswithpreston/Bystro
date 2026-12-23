@@ -291,7 +291,7 @@ impl TcpWorker {
             tokio::select! {
                 _ = cancel.cancelled() => {
                     let _ = file.flush().await;
-                    self.persist(db, *written, "idle");
+                    self.persist(db, *written, "idle").await;
                     return Ok(WorkerEnd::Cancelled);
                 }
                 _ = self.limiter.acquire(chunk.len()) => {}
@@ -372,6 +372,7 @@ mod tests {
             output_path: PathBuf::new(),
             etag: etag.map(str::to_string),
             last_modified: lm.map(str::to_string),
+            limiter: crate::rate_limit::RateLimiter::unlimited(),
         }
     }
 

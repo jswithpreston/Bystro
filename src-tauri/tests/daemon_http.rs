@@ -333,3 +333,31 @@ async fn unnamed_download_is_named_from_the_server_not_the_url() {
     assert_eq!(path.file_name().unwrap(), "server name.bin");
     assert_eq!(std::fs::read(path).unwrap(), data);
 }
+
+#[tokio::test]
+async fn expected_sha256_is_enforced_and_validated() {
+    let data: Vec<u8> = (0..1_200_000usize).map(|i| (i % 251) as u8).collect();
+    let url = file_server(data).await;
+    let d = Daemon::start().await;
+
+    let bad_format = d
+        .rpc("catch_download", json!({ "url": url, "sha256": "nothex" }))
+        .await;
+    assert_eq!(bad_format["error"]["code"], -32602);
+
+    let wrong = "0".repeat(64);
+    let v = d
+        .rpc("catch_download", json!({ "url": url, "sha256": wrong }))
+        .await;
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+    let mut row = d.db.get_download(&id).unwrap().unwrap();
+    for _ in 0..200 {
+        if row.status == "failed" || row.status == "completed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        row = d.db.get_download(&id).unwrap().unwrap();
+    }
+    assert_eq!(row.status, "failed");
+    assert!(row.error.unwrap().contains("checksum mismatch"));
+}

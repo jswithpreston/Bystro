@@ -279,6 +279,14 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
             .map(str::to_string)
             .filter(|v| !v.trim().is_empty())
     };
+    // Optional integrity check: the engine fails the download if the hash differs.
+    let expected_sha256 = match text("sha256") {
+        Some(h) => Some(
+            crate::download_engine::normalize_sha256(&h)
+                .ok_or((-32602, "params.sha256 must be 64 hex digits".to_string()))?,
+        ),
+        None => None,
+    };
     // The page that linked to the file is only a hint, so accept it only if it is http(s).
     let referer = text("referrer").filter(|r| validate_url(r).is_ok());
     ctx.manager.set_request_context(
@@ -300,6 +308,11 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
             connections_count: ctx.manager.connections_for(None),
         })
         .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
+    if let Some(h) = &expected_sha256 {
+        ctx.db
+            .set_expected_sha256(&id, Some(h))
+            .map_err(|e| (-32603, format!("failed to store checksum: {e}")))?;
+    }
     ctx.db
         .log(&format!("Extension intercepted download: {}", url.as_str()))
         .ok();
