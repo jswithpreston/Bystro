@@ -29,7 +29,8 @@ export interface DownloadItem {
 export interface AppSettings {
   maxConnections: number;
   globalSpeedLimit: number; // 0 = unlimited, in bytes/sec
-  theme: "dark" | "light";
+  // only the dark theme is implemented (roadmap 4.16); the UI has no theme switch
+  theme: "dark";
   saveDirectory: string;
 }
 
