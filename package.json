@@ -16,6 +16,7 @@
     "clean": "rm -rf dist",
     "build:extension": "node extension/build.mjs",
     "test:e2e": "playwright test",
+    "test:e2e-app": "node --test --test-timeout=300000 e2e-app/app.e2e.mjs",
     "test:extension": "node --test \"extension/test/*.test.mjs\"",
     "test:scripts": "node --test \"scripts/test/*.test.mjs\"",
     "version:check": "node scripts/check-version.mjs",

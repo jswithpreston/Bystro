@@ -50,6 +50,7 @@ export default tseslint.config(
     files: [
       "extension/**/*.mjs",
       "e2e/**/*.mjs",
+      "e2e-app/**/*.mjs",
       "scripts/**/*.mjs",
       "*.js",
       "*.mjs",
