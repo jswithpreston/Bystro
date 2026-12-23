@@ -43,10 +43,30 @@ says so.
 npm run tauri build
 ```
 
-Output: `src-tauri/target/release/bundle/` (`.deb`, `.rpm`, AppImage, as enabled in
-`tauri.conf.json`) and the raw binary `src-tauri/target/release/bystro-desktop`.
+Output: `src-tauri/target/release/bundle/{deb,rpm,appimage}/` and the raw binary
+`src-tauri/target/release/bystro-desktop`. To build only some formats:
+`npm run tauri build -- --bundles deb,rpm`. Add `-- --locked` after that to make Cargo refuse to
+change `Cargo.lock`. Building an `.rpm` needs `rpm-build`; a `.deb` needs `dpkg`. The AppImage
+step downloads helper tools on first use, so it needs network access.
 
-> Release packaging (signed artifacts, distro packages) is not finished; see the roadmap.
+### Releases
+
+Pushing a tag such as `v2.1.0` runs `.github/workflows/release.yml`. It checks that the tag
+equals the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and
+`extension/manifest.json`, builds the `.deb`, `.rpm`, AppImage and the Chrome and Firefox
+extension zips, and attaches them to a GitHub release together with a `SHA256SUMS` file
+(`sha256sum --check SHA256SUMS`). Cut a release with:
+
+```bash
+npm run version:bump -- 2.1.0   # edits all four files and both lockfiles
+npm run version:check           # confirms they agree
+git commit -am "chore: release 2.1.0" && git tag v2.1.0 && git push --tags
+```
+
+Artifacts are checksummed, not code-signed. An Arch `PKGBUILD` lives in `packaging/arch/`
+(run `update-pkgbuild.sh <version>` after the tag exists). Flatpak and Docker images are not
+provided: Flatpak would need network and file-portal permissions that have not been worked
+out, and a desktop download manager gains nothing from a container.
 
 ---
 
@@ -91,7 +111,8 @@ Extension source: `./extension/` (Manifest V3)
 ├── extension/              # Browser extension (Manifest V3) and its tests
 ├── e2e/                    # Playwright: real Chromium + extension + daemon
 ├── docs/                   # architecture and RPC reference
-└── packaging/              # legacy Linux packaging scripts (being replaced by Tauri bundles)
+├── scripts/                # version check and bump, with tests
+└── packaging/              # Arch PKGBUILD and bystro.desktop (deb, rpm, AppImage come from Tauri)
 ```
 
 ---

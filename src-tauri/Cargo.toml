@@ -39,6 +39,8 @@ proptest = "1"
 [[bin]]
 name = "bystro-dev-daemon"
 path = "src/bin/dev_daemon.rs"
+# Test helper only: kept out of default builds so `tauri build` does not ship it in packages.
+required-features = ["dev-daemon"]
 
 [[bin]]
 name = "bystro-desktop"
@@ -51,3 +53,4 @@ crate-type = ["rlib"]
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+dev-daemon = []

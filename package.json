@@ -16,7 +16,10 @@
     "clean": "rm -rf dist",
     "build:extension": "node extension/build.mjs",
     "test:e2e": "playwright test",
-    "test:extension": "node --test \"extension/test/*.test.mjs\""
+    "test:extension": "node --test \"extension/test/*.test.mjs\"",
+    "test:scripts": "node --test \"scripts/test/*.test.mjs\"",
+    "version:check": "node scripts/check-version.mjs",
+    "version:bump": "node scripts/bump-version.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.0",
