@@ -301,7 +301,7 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         })
         .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
     ctx.db
-        .log(&format!("Extension intercepted download: {name}"))
+        .log(&format!("Extension intercepted download: {}", url.as_str()))
         .ok();
     if let Err(e) = ctx.manager.start(&id) {
         ctx.db.delete_download(&id).ok();
