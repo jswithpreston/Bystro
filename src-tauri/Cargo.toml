@@ -28,6 +28,9 @@ hyper-util = { version = "0.1", features = ["full"] }
 bytes = "1.0"
 sha2 = "0.10"
 hex = "0.4"
+md5 = "0.7"
+base64 = "0.22"
+libc = "0.2"
 tokio-util = "0.7"
 
 [dev-dependencies]

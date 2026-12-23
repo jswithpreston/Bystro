@@ -4,8 +4,9 @@
 use crate::security::{sanitize_filename, unique_path};
 use crate::segment_allocator::{SegmentAllocator, SegmentRange};
 use crate::sqlite_db::Database;
-use crate::tcp_worker::{parse_content_range, TcpWorker, WorkerEnd};
+use crate::tcp_worker::{is_file_changed, parse_content_range, TcpWorker, WorkerEnd};
 use anyhow::{anyhow, Context, Result};
+use base64::Engine as _;
 use reqwest::header::{
     ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
     LAST_MODIFIED, RANGE,
@@ -94,6 +95,61 @@ pub struct Probe {
     pub final_url: String,
     pub content_disposition: Option<String>,
     pub content_type: Option<String>,
+    /// Integrity value the server advertised (`Digest: sha-256=...` or `Content-MD5`).
+    pub server_hash: Option<ExpectedHash>,
+}
+
+/// A hash the finished file must match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExpectedHash {
+    Sha256(String),
+    Md5(String),
+}
+
+impl ExpectedHash {
+    fn label(&self) -> &'static str {
+        match self {
+            ExpectedHash::Sha256(_) => "SHA-256",
+            ExpectedHash::Md5(_) => "MD5",
+        }
+    }
+    fn value(&self) -> &str {
+        match self {
+            ExpectedHash::Sha256(v) | ExpectedHash::Md5(v) => v,
+        }
+    }
+}
+
+/// Validate a user-supplied SHA-256: 64 hex digits, any case. Returns lowercase.
+pub fn normalize_sha256(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    (t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())).then(|| t.to_ascii_lowercase())
+}
+
+fn b64_to_hex(v: &str, expected_len: usize) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(v.trim().trim_matches(':'))
+        .ok()?;
+    (bytes.len() == expected_len).then(|| hex::encode(bytes))
+}
+
+/// Pull an integrity value out of `Digest` (RFC 3230 `sha-256=<base64>`, possibly one of
+/// several comma separated algorithms) or `Content-MD5` (base64). SHA-256 wins over MD5.
+pub fn parse_server_hash(digest: Option<&str>, content_md5: Option<&str>) -> Option<ExpectedHash> {
+    if let Some(d) = digest {
+        for part in d.split(',') {
+            if let Some((alg, val)) = part.trim().split_once('=') {
+                if alg.trim().eq_ignore_ascii_case("sha-256") {
+                    if let Some(h) = b64_to_hex(val, 32) {
+                        return Some(ExpectedHash::Sha256(h));
+                    }
+                }
+            }
+        }
+    }
+    content_md5
+        .and_then(|v| b64_to_hex(v, 16))
+        .map(ExpectedHash::Md5)
 }
 
 fn header_string(res: &reqwest::Response, name: reqwest::header::HeaderName) -> Option<String> {
@@ -121,6 +177,10 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
             p.last_modified = header_string(&res, LAST_MODIFIED);
             p.content_disposition = header_string(&res, CONTENT_DISPOSITION);
             p.content_type = header_string(&res, CONTENT_TYPE);
+            p.server_hash = parse_server_hash(
+                header_string(&res, "digest".parse().unwrap()).as_deref(),
+                header_string(&res, "content-md5".parse().unwrap()).as_deref(),
+            );
             if p.size.is_some() && p.accept_ranges {
                 return Ok(p);
             }
@@ -143,6 +203,13 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
             .and_then(|v| v.rsplit('/').next())
             .and_then(|t| t.trim().parse().ok());
     } else if status.is_success() {
+        // A full 200 describes the whole representation, so its integrity headers apply.
+        if p.server_hash.is_none() {
+            p.server_hash = parse_server_hash(
+                header_string(&res, "digest".parse().unwrap()).as_deref(),
+                header_string(&res, "content-md5".parse().unwrap()).as_deref(),
+            );
+        }
         p.accept_ranges = false;
         p.size = p
             .size
@@ -224,32 +291,148 @@ fn can_resume(
     }
 }
 
-async fn sha256_file(path: &Path) -> Result<String> {
+/// Hash the file once: SHA-256 always, MD5 only when the server advertised one.
+async fn hash_file(path: &Path, want_md5: bool) -> Result<(String, Option<String>)> {
     let mut file = tokio::fs::File::open(path)
         .await
         .context("open for checksum")?;
-    let mut hasher = Sha256::new();
+    let mut sha = Sha256::new();
+    let mut md5_ctx = want_md5.then(md5::Context::new);
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
         let n = file.read(&mut buf).await.context("read for checksum")?;
         if n == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
+        sha.update(&buf[..n]);
+        if let Some(m) = md5_ctx.as_mut() {
+            m.consume(&buf[..n]);
+        }
     }
-    Ok(hex::encode(hasher.finalize()))
+    Ok((
+        hex::encode(sha.finalize()),
+        md5_ctx.map(|m| format!("{:x}", m.compute())),
+    ))
 }
 
-/// Rename, falling back to copy + delete across filesystems.
-async fn move_file(from: &Path, to: &Path) -> Result<()> {
-    if tokio::fs::rename(from, to).await.is_ok() {
-        return Ok(());
+/// Compare computed hashes with the expected one. `Err` carries the user-facing message.
+fn check_hash(
+    expected: &ExpectedHash,
+    sha256: &str,
+    md5: &Option<String>,
+) -> std::result::Result<(), String> {
+    let got = match expected {
+        ExpectedHash::Sha256(_) => Some(sha256),
+        ExpectedHash::Md5(_) => md5.as_deref(),
+    };
+    if got == Some(expected.value()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "checksum mismatch: expected {} {}, got {}",
+            expected.label(),
+            expected.value(),
+            got.unwrap_or("nothing")
+        ))
     }
-    tokio::fs::copy(from, to)
+}
+
+fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[i])
+    }
+}
+
+/// Free bytes for unprivileged use on the filesystem holding `path`, if it can be determined.
+#[cfg(unix)]
+pub fn available_space(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `c` is a valid NUL-terminated path and `st` is a writable statvfs buffer.
+    let rc = unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: statvfs returned success, so the struct is initialised.
+    let st = unsafe { st.assume_init() };
+    #[allow(clippy::unnecessary_cast)] // field widths differ between targets
+    Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+pub fn available_space(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// Fail with a clear message when `need` bytes will not fit. `available` is injected so the
+/// decision can be tested without a full disk; `None` (unknown) never blocks a download.
+pub fn ensure_free_space(need: u64, available: Option<u64>) -> Result<()> {
+    match available {
+        Some(have) if have < need => Err(anyhow!(
+            "not enough free space: need {}, have {}",
+            human_bytes(need),
+            human_bytes(have)
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn is_cross_device(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(18)
+}
+
+/// Copy `reader` into a brand new file at `to` (`create_new`, so an existing file is never
+/// overwritten). A partial destination is removed if the copy fails.
+async fn copy_into_new<R: tokio::io::AsyncRead + Unpin>(mut reader: R, to: &Path) -> Result<()> {
+    let mut dest = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
         .await
-        .with_context(|| format!("failed to copy to {}", to.display()))?;
-    tokio::fs::remove_file(from).await.ok();
+        .with_context(|| format!("failed to create {}", to.display()))?;
+    let copied = async {
+        tokio::io::copy(&mut reader, &mut dest).await?;
+        tokio::io::AsyncWriteExt::flush(&mut dest).await?;
+        dest.sync_all().await
+    }
+    .await;
+    if let Err(e) = copied {
+        drop(dest);
+        tokio::fs::remove_file(to).await.ok();
+        return Err(anyhow::Error::new(e).context(format!("failed to copy to {}", to.display())));
+    }
     Ok(())
+}
+
+/// Move `from` to `to`. Only a cross-device rename (EXDEV) falls back to copy + delete;
+/// any other rename failure (permissions, missing directory...) is reported as it is.
+pub async fn move_file(from: &Path, to: &Path) -> Result<()> {
+    match tokio::fs::rename(from, to).await {
+        Ok(()) => Ok(()),
+        Err(e) if is_cross_device(&e) => {
+            let src = tokio::fs::File::open(from)
+                .await
+                .with_context(|| format!("failed to open {}", from.display()))?;
+            copy_into_new(src, to).await?;
+            tokio::fs::remove_file(from).await.ok();
+            Ok(())
+        }
+        Err(e) => Err(anyhow::Error::new(e).context(format!(
+            "failed to move {} to {}",
+            from.display(),
+            to.display()
+        ))),
+    }
 }
 
 impl DownloadTask {
@@ -318,6 +501,9 @@ impl DownloadTask {
                     end_byte: 0,
                 }],
             };
+            if let Some(size) = probe.size {
+                ensure_free_space(size, available_space(&self.temp_dir))?;
+            }
             db.replace_segments(&self.id, &segs)?;
             let file = tokio::fs::OpenOptions::new()
                 .create(true)
@@ -397,6 +583,13 @@ impl DownloadTask {
             }
         }
         if let Some(e) = first_err {
+            if is_file_changed(&e) {
+                // The partial data belongs to a different version of the file: throw it away
+                // so a retry starts from scratch instead of mixing two versions.
+                tokio::fs::remove_file(&part).await.ok();
+                db.replace_segments(&self.id, &[])?;
+                db.set_failed(&self.id, &format!("{e:#}"))?;
+            }
             return Err(e);
         }
         if cancel.is_cancelled() {
@@ -414,7 +607,25 @@ impl DownloadTask {
         } else {
             db.set_total_size(&self.id, total)?;
         }
-        let checksum = sha256_file(&part).await?;
+        let expected = db
+            .get_expected_sha256(&self.id)?
+            .as_deref()
+            .and_then(normalize_sha256)
+            .map(ExpectedHash::Sha256)
+            .or_else(|| probe.server_hash.clone());
+        let want_md5 = matches!(expected, Some(ExpectedHash::Md5(_)));
+        let (checksum, md5) = hash_file(&part, want_md5).await?;
+        if let Some(exp) = &expected {
+            if let Err(msg) = check_hash(exp, &checksum, &md5) {
+                // Corrupt data never reaches the save directory, and a retry starts over.
+                tokio::fs::remove_file(&part).await.ok();
+                db.replace_segments(&self.id, &[])?;
+                db.set_failed(&self.id, &msg)?;
+                db.log(&format!("Download [{}] failed: {msg}", self.id))
+                    .ok();
+                return Err(anyhow!(msg));
+            }
+        }
 
         tokio::fs::create_dir_all(&self.save_dir).await?;
         let dest = unique_path(&self.save_dir, &sanitize_filename(&row.name));
@@ -422,8 +633,15 @@ impl DownloadTask {
 
         db.set_completed(&self.id, &dest.to_string_lossy(), &checksum)?;
         db.log(&format!(
-            "Download [{}] completed: {} (SHA-256 computed: {})",
-            self.id, row.name, checksum
+            "Download [{}] completed: {} (SHA-256 {}: {})",
+            self.id,
+            row.name,
+            if expected.is_some() {
+                "verified"
+            } else {
+                "computed"
+            },
+            checksum
         ))
         .ok();
         Ok(Outcome::Completed)
@@ -568,5 +786,132 @@ mod request_context_tests {
             !format!("{ctx:?}").contains("a=b"),
             "cookie must not appear in Debug"
         );
+    }
+}
+
+#[cfg(test)]
+mod integrity_and_io_tests {
+    use super::*;
+
+    #[test]
+    fn free_space_check_reports_need_and_have() {
+        assert!(ensure_free_space(100, Some(100)).is_ok());
+        assert!(ensure_free_space(100, None).is_ok());
+        let e = ensure_free_space(3 * 1024 * 1024, Some(1024)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "not enough free space: need 3.0 MiB, have 1.0 KiB"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn available_space_reads_a_real_filesystem() {
+        assert!(available_space(&std::env::temp_dir()).is_some());
+        assert!(available_space(Path::new("/definitely/not/here")).is_none());
+    }
+
+    #[test]
+    fn parses_digest_and_content_md5() {
+        let sha = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(b"abc"));
+        let hex_sha = hex::encode(Sha256::digest(b"abc"));
+        assert_eq!(
+            parse_server_hash(Some(&format!("md5=zz, SHA-256={sha}")), None),
+            Some(ExpectedHash::Sha256(hex_sha.clone()))
+        );
+        let md5 = base64::engine::general_purpose::STANDARD.encode(md5::compute(b"abc").0);
+        assert_eq!(
+            parse_server_hash(None, Some(&md5)),
+            Some(ExpectedHash::Md5(format!("{:x}", md5::compute(b"abc"))))
+        );
+        // sha-256 beats md5; garbage and wrong lengths are ignored
+        assert_eq!(
+            parse_server_hash(Some(&format!("sha-256={sha}")), Some(&md5)),
+            Some(ExpectedHash::Sha256(hex_sha))
+        );
+        assert_eq!(parse_server_hash(Some("sha-256=AAAA"), Some("!!")), None);
+    }
+
+    #[test]
+    fn normalizes_user_sha256() {
+        let h = "AB".repeat(32);
+        assert_eq!(normalize_sha256(&format!(" {h} ")), Some(h.to_lowercase()));
+        assert_eq!(normalize_sha256("abc"), None);
+        assert_eq!(normalize_sha256(&"g".repeat(64)), None);
+    }
+
+    #[test]
+    fn mismatch_message_is_clear() {
+        let exp = ExpectedHash::Sha256("aa".repeat(32));
+        let err = check_hash(&exp, &"bb".repeat(32), &None).unwrap_err();
+        assert!(err.starts_with("checksum mismatch"), "{err}");
+        assert!(check_hash(&exp, &"aa".repeat(32), &None).is_ok());
+        let md = ExpectedHash::Md5("cc".repeat(16));
+        assert!(check_hash(&md, "x", &Some("cc".repeat(16))).is_ok());
+        assert!(check_hash(&md, "x", &None).is_err());
+    }
+
+    #[test]
+    fn only_exdev_counts_as_cross_device() {
+        assert!(is_cross_device(&std::io::Error::from_raw_os_error(18)));
+        assert!(is_cross_device(&std::io::ErrorKind::CrossesDevices.into()));
+        assert!(!is_cross_device(&std::io::Error::from_raw_os_error(13)));
+        assert!(!is_cross_device(&std::io::ErrorKind::NotFound.into()));
+    }
+
+    fn tmp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bystro-mv-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn copy_fallback_never_overwrites_an_existing_file() {
+        let d = tmp();
+        std::fs::write(d.join("dest"), b"keep").unwrap();
+        let err = copy_into_new(&b"new"[..], &d.join("dest")).await;
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(d.join("dest")).unwrap(), b"keep");
+        copy_into_new(&b"new"[..], &d.join("fresh")).await.unwrap();
+        assert_eq!(std::fs::read(d.join("fresh")).unwrap(), b"new");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    struct FailingReader(bool);
+    impl tokio::io::AsyncRead for FailingReader {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.0 {
+                return std::task::Poll::Ready(Err(std::io::Error::other("disk gone")));
+            }
+            self.0 = true;
+            buf.put_slice(b"partial");
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_copy_removes_the_partial_destination() {
+        let d = tmp();
+        let dest = d.join("out");
+        assert!(copy_into_new(FailingReader(false), &dest).await.is_err());
+        assert!(!dest.exists());
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[tokio::test]
+    async fn move_file_reports_non_exdev_failures_without_copying() {
+        let d = tmp();
+        std::fs::write(d.join("src"), b"x").unwrap();
+        // destination directory does not exist: ENOENT, not EXDEV, so no fallback
+        let err = move_file(&d.join("src"), &d.join("nodir/out")).await;
+        assert!(err.is_err());
+        assert!(d.join("src").exists());
+        move_file(&d.join("src"), &d.join("ok")).await.unwrap();
+        assert!(d.join("ok").exists() && !d.join("src").exists());
+        std::fs::remove_dir_all(d).ok();
     }
 }

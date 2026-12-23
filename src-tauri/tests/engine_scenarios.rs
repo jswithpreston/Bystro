@@ -347,7 +347,7 @@ async fn server_that_ignores_range_on_later_segments_is_reported_not_corrupted()
 
     let err = env.run("a").await.unwrap_err();
     assert!(
-        format!("{err:#}").contains("ignored the range request"),
+        format!("{err:#}").contains("the file on the server changed"),
         "got: {err:#}"
     );
     assert!(
@@ -437,4 +437,218 @@ async fn changed_etag_on_resume_discards_the_stale_partial_file() {
         sha(&v2),
         "must contain only the new version, with no v1 bytes mixed in"
     );
+}
+
+fn dir_is_empty(p: &std::path::Path) -> bool {
+    std::fs::read_dir(p).map_or(true, |mut d| d.next().is_none())
+}
+
+#[tokio::test]
+async fn expected_sha256_mismatch_fails_and_keeps_file_out_of_save_dir() {
+    let data = Arc::new(test_data(SIZE, 5));
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| standard(&d, "\"v1\"", req))).await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    env.db
+        .set_expected_sha256("a", Some(&"0".repeat(64)))
+        .unwrap();
+
+    let err = env.run("a").await.unwrap_err();
+    assert!(format!("{err:#}").contains("checksum mismatch"), "{err:#}");
+    let row = env.db.get_download("a").unwrap().unwrap();
+    assert_eq!(row.status, "failed");
+    assert!(row.error.unwrap().contains("checksum mismatch"));
+    assert!(row.final_path.is_none());
+    assert!(dir_is_empty(&env.dir.join("dl")));
+    assert!(!env.dir.join("tmp/a.part").exists());
+}
+
+#[tokio::test]
+async fn expected_sha256_match_completes() {
+    let data = Arc::new(test_data(SIZE, 6));
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| standard(&d, "\"v1\"", req))).await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    env.db
+        .set_expected_sha256("a", Some(&sha(&data).to_uppercase()))
+        .unwrap();
+    // uppercase input is normalised by callers; the engine accepts either case
+    assert_eq!(env.run("a").await.unwrap(), Outcome::Completed);
+    assert!(env
+        .db
+        .get_download("a")
+        .unwrap()
+        .unwrap()
+        .final_path
+        .is_some());
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn digest_header_is_verified_and_a_wrong_one_fails() {
+    for (good, label) in [(true, "good"), (false, "bad")] {
+        let data = Arc::new(test_data(SIZE, 7));
+        let d = Arc::clone(&data);
+        let digest = if good {
+            b64(&Sha256::digest(&*data))
+        } else {
+            b64(&[9u8; 32])
+        };
+        let base = spawn(Arc::new(move |req: &Req| {
+            standard(&d, "\"v1\"", req).header("Digest", format!("sha-256={digest}"))
+        }))
+        .await;
+        let env = Env::new();
+        env.add("a", &format!("{base}/file.bin"));
+        let res = env.run("a").await;
+        if good {
+            assert_eq!(res.unwrap(), Outcome::Completed, "{label}");
+        } else {
+            assert!(format!("{:#}", res.unwrap_err()).contains("checksum mismatch"));
+            assert!(dir_is_empty(&env.dir.join("dl")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn content_md5_header_is_verified() {
+    let data = Arc::new(test_data(SIZE, 8));
+    let d = Arc::clone(&data);
+    let md5 = b64(&md5::compute(&*data).0);
+    let base = spawn(Arc::new(move |req: &Req| {
+        standard(&d, "\"v1\"", req).header("Content-MD5", md5.clone())
+    }))
+    .await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    assert_eq!(env.run("a").await.unwrap(), Outcome::Completed);
+
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| {
+        standard(&d, "\"v1\"", req).header("Content-MD5", b64(&[1u8; 16]))
+    }))
+    .await;
+    env.add("b", &format!("{base}/file.bin"));
+    let err = env.run("b").await.unwrap_err();
+    assert!(format!("{err:#}").contains("checksum mismatch"), "{err:#}");
+}
+
+#[tokio::test]
+async fn changed_file_discards_part_and_segments_and_a_retry_restarts_cleanly() {
+    let data = Arc::new(test_data(SIZE, 9));
+    let changed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (d, c) = (Arc::clone(&data), Arc::clone(&changed));
+    let base = spawn(Arc::new(move |req: &Req| {
+        if c.load(Ordering::SeqCst)
+            && req.method == Method::GET
+            && req.range.is_some_and(|r| r.0 > 0)
+        {
+            let mut r = Reply::status(200);
+            r.body = d.to_vec();
+            return r;
+        }
+        standard(&d, "\"v1\"", req)
+    }))
+    .await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+
+    let err = env.run("a").await.unwrap_err();
+    assert!(format!("{err:#}").contains("the file on the server changed"));
+    let row = env.db.get_download("a").unwrap().unwrap();
+    assert_eq!(row.status, "failed");
+    assert!(row
+        .error
+        .unwrap()
+        .contains("the file on the server changed"));
+    assert!(!env.dir.join("tmp/a.part").exists());
+    assert!(env.db.get_segments("a").unwrap().is_empty());
+    assert_eq!(row.downloaded_bytes, 0);
+
+    changed.store(false, Ordering::SeqCst);
+    assert_eq!(env.run("a").await.unwrap(), Outcome::Completed);
+    assert_eq!(sha(&env.final_bytes("a")), sha(&data));
+}
+
+#[tokio::test]
+async fn precondition_failed_is_reported_as_changed_file() {
+    let data = Arc::new(test_data(SIZE, 10));
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| {
+        if req.method == Method::GET && req.range.is_some_and(|r| r.0 > 0) {
+            return Reply::status(412);
+        }
+        standard(&d, "\"v1\"", req)
+    }))
+    .await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    let err = env.run("a").await.unwrap_err();
+    assert!(format!("{err:#}").contains("the file on the server changed"));
+    assert!(!env.dir.join("tmp/a.part").exists());
+}
+
+#[tokio::test]
+async fn wrong_content_range_is_rejected() {
+    let data = Arc::new(test_data(SIZE, 11));
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| {
+        if req.method == Method::GET && req.range.is_some_and(|r| r.0 > 0) {
+            // body and header describe a different slice than the one requested
+            let mut r = Reply::status(206)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Range", format!("bytes 0-9/{}", d.len()));
+            r.body = d[..10].to_vec();
+            return r;
+        }
+        standard(&d, "\"v1\"", req)
+    }))
+    .await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    let err = env.run("a").await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unexpected Content-Range"),
+        "{err:#}"
+    );
+    assert!(env
+        .db
+        .get_download("a")
+        .unwrap()
+        .unwrap()
+        .final_path
+        .is_none());
+}
+
+#[tokio::test]
+async fn short_body_is_retried_from_the_last_written_byte() {
+    let data = Arc::new(test_data(SIZE, 12));
+    let d = Arc::clone(&data);
+    let base = spawn(Arc::new(move |req: &Req| {
+        // the first ranged GET delivers only part of its slice, with a clean end of body
+        if req.method == Method::GET && req.get_no == 0 {
+            if let Some((a, e)) = req.range {
+                let e = e.min(d.len() - 1);
+                let cut = a + (e - a) / 2;
+                let mut r = Reply::status(206)
+                    .header("ETag", "\"v1\"")
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Range", format!("bytes {a}-{cut}/{}", d.len()));
+                r.body = d[a..=cut].to_vec();
+                return r;
+            }
+        }
+        standard(&d, "\"v1\"", req)
+    }))
+    .await;
+    let env = Env::new();
+    env.add("a", &format!("{base}/file.bin"));
+    assert_eq!(env.run("a").await.unwrap(), Outcome::Completed);
+    assert_eq!(sha(&env.final_bytes("a")), sha(&data));
 }
