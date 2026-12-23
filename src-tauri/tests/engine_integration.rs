@@ -173,6 +173,7 @@ impl Env {
             temp_dir: self.dir.join("tmp"),
             save_dir: self.dir.join("dl"),
             request_context: Default::default(),
+            limiter: bystro_desktop::rate_limit::RateLimiter::unlimited(),
         }
     }
 }

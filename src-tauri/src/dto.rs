@@ -45,8 +45,17 @@ pub struct DownloadDto {
 pub struct AppSettings {
     pub max_connections: usize,
     pub global_speed_limit: u64,
+    /// How many downloads may run at once; the rest wait in the queue.
+    #[serde(default = "default_max_simultaneous")]
+    pub max_simultaneous_downloads: usize,
     pub theme: String,
     pub save_directory: String,
+}
+
+pub const MAX_SIMULTANEOUS_LIMIT: usize = 16;
+
+fn default_max_simultaneous() -> usize {
+    3
 }
 
 impl AppSettings {
@@ -54,6 +63,7 @@ impl AppSettings {
         Self {
             max_connections: 16,
             global_speed_limit: 0,
+            max_simultaneous_downloads: default_max_simultaneous(),
             theme: "dark".into(),
             save_directory,
         }
@@ -64,6 +74,11 @@ impl AppSettings {
             return Err(format!(
                 "maxConnections must be between 1 and {}",
                 crate::segment_allocator::MAX_CONNECTIONS
+            ));
+        }
+        if !(1..=MAX_SIMULTANEOUS_LIMIT).contains(&self.max_simultaneous_downloads) {
+            return Err(format!(
+                "maxSimultaneousDownloads must be between 1 and {MAX_SIMULTANEOUS_LIMIT}"
             ));
         }
         if self.theme != "dark" && self.theme != "light" {
@@ -340,6 +355,21 @@ mod tests {
         }
         .validate()
         .is_err());
+        for bad in [0, 17] {
+            assert!(AppSettings {
+                max_simultaneous_downloads: bad,
+                ..ok.clone()
+            }
+            .validate()
+            .is_err());
+        }
+        assert!(AppSettings {
+            max_simultaneous_downloads: 16,
+            ..ok.clone()
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(ok.max_simultaneous_downloads, 3);
         assert!(AppSettings {
             theme: "blue".into(),
             ..ok.clone()

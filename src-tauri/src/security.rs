@@ -62,6 +62,22 @@ pub fn clamp_connections(n: usize) -> usize {
     n.clamp(1, MAX_CONNECTIONS)
 }
 
+/// Canonicalize `path` and return it only if it exists and lies inside `base`
+/// (symlinks and `..` are resolved first, so they cannot be used to escape).
+pub fn existing_path_within(base: &Path, path: &Path) -> Result<PathBuf, String> {
+    let base = base
+        .canonicalize()
+        .map_err(|_| "the save directory does not exist".to_string())?;
+    let real = path
+        .canonicalize()
+        .map_err(|_| "the file no longer exists".to_string())?;
+    if real.starts_with(&base) {
+        Ok(real)
+    } else {
+        Err("the file is outside the save directory".into())
+    }
+}
+
 /// Pick a path in `dir` for `name` that does not exist yet: `name`, `name (1).ext`, ...
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
     let name = sanitize_filename(name);
@@ -134,6 +150,34 @@ mod tests {
         assert_eq!(clamp_connections(0), 1);
         assert_eq!(clamp_connections(8), 8);
         assert_eq!(clamp_connections(usize::MAX), MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn existing_path_within_blocks_escapes() {
+        let root = std::env::temp_dir().join(format!("bystro-pw-{}", uuid::Uuid::new_v4()));
+        let base = root.join("save");
+        let other = root.join("other");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(base.join("ok.bin"), b"x").unwrap();
+        std::fs::write(other.join("secret.txt"), b"x").unwrap();
+
+        assert!(existing_path_within(&base, &base.join("ok.bin")).is_ok());
+        assert!(existing_path_within(&base, &base.join("missing.bin")).is_err());
+        assert!(existing_path_within(&base, &other.join("secret.txt")).is_err());
+        let dotdot = base.join("..").join("other").join("secret.txt");
+        assert!(existing_path_within(&base, &dotdot).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.join("secret.txt"), base.join("link")).unwrap();
+            assert!(existing_path_within(&base, &base.join("link")).is_err());
+        }
+        // a sibling that merely shares a name prefix is not inside
+        let sibling = root.join("save-evil");
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("a"), b"x").unwrap();
+        assert!(existing_path_within(&base, &sibling.join("a")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

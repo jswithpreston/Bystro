@@ -5,6 +5,7 @@
 // request + body is wrapped in the retry loop, so a mid-stream failure resumes at the last
 // byte that was written instead of aborting the segment.
 
+use crate::rate_limit::RateLimiter;
 use crate::sqlite_db::Database;
 use anyhow::{anyhow, Context};
 use futures_util::StreamExt;
@@ -47,6 +48,8 @@ pub struct TcpWorker {
     pub output_path: PathBuf,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// Shared global bandwidth limiter (a limit of 0 means unlimited).
+    pub limiter: RateLimiter,
 }
 
 /// Parse `bytes <start>-<end>/<total|*>` into `(start, end)`.
@@ -250,6 +253,16 @@ impl TcpWorker {
                 }
                 Some(Ok(c)) => c,
             };
+
+            // Global speed limit: wait for allowance before writing this chunk.
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = file.flush().await;
+                    self.persist(db, *written, "idle");
+                    return Ok(WorkerEnd::Cancelled);
+                }
+                _ = self.limiter.acquire(chunk.len()) => {}
+            }
 
             let remaining = self.expected_len.map(|l| l.saturating_sub(*written));
             let slice = match remaining {

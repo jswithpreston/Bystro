@@ -90,7 +90,11 @@ fn main() {
             commands::daemon_status,
             commands::fetch_meta,
             commands::clear_completed,
-            commands::ai_organize
+            commands::ai_organize,
+            commands::open_download,
+            commands::reveal_download,
+            commands::retry_download,
+            commands::get_logs
         ])
         .run(tauri::generate_context!());
 
