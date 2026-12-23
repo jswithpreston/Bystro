@@ -7,6 +7,7 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      ".claude/**",
       "extension/dist/**",
       "src-tauri/**",
       "graphify-out/**",

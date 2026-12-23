@@ -17,3 +17,4 @@ downloads/
 downloads_temp/
 test-results/
 playwright-report/
+.claude/
