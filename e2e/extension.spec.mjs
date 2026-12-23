@@ -64,6 +64,8 @@ test.beforeAll(async () => {
           "--quiet",
           "--manifest-path",
           join(root, "src-tauri", "Cargo.toml"),
+          "--features",
+          "dev-daemon",
           "--bin",
           "bystro-dev-daemon",
           "--",

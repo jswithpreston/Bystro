@@ -99,7 +99,7 @@ jobs:
       - run: npm run build
       - name: Build the headless daemon
         working-directory: src-tauri
-        run: cargo build --locked --bin bystro-dev-daemon
+        run: cargo build --locked --features dev-daemon --bin bystro-dev-daemon
       - run: npx playwright install --with-deps chromium
       - name: Run e2e
         run: npm run test:e2e

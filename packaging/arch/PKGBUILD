@@ -33,7 +33,11 @@ build() {
 package() {
   cd "Bystro-${pkgver}"
   install -Dm755 src-tauri/target/release/bystro-desktop "${pkgdir}/usr/bin/bystro-desktop"
-  install -Dm644 packaging/bystro.desktop "${pkgdir}/usr/share/applications/bystro.desktop"
-  install -Dm644 src-tauri/icons/128x128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/bystro.png"
+  # The same template Tauri fills in for the .deb; fill it here for Arch.
+  sed -e 's/{{name}}/Bystro/' -e 's/{{comment}}/Parallel download accelerator/' \
+      -e 's/{{exec}}/bystro-desktop/g' -e 's/{{icon}}/bystro-desktop/' \
+      packaging/bystro.desktop.hbs > bystro.desktop
+  install -Dm644 bystro.desktop "${pkgdir}/usr/share/applications/bystro.desktop"
+  install -Dm644 src-tauri/icons/128x128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/bystro-desktop.png"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

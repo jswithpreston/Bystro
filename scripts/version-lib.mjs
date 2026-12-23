@@ -21,8 +21,16 @@ const json = (file) => ({
 
 export const SOURCES = [
   { name: "package.json", file: "package.json", ...json("package.json") },
-  { name: "src-tauri/tauri.conf.json", file: "src-tauri/tauri.conf.json", ...json("src-tauri/tauri.conf.json") },
-  { name: "extension/manifest.json", file: "extension/manifest.json", ...json("extension/manifest.json") },
+  {
+    name: "src-tauri/tauri.conf.json",
+    file: "src-tauri/tauri.conf.json",
+    ...json("src-tauri/tauri.conf.json"),
+  },
+  {
+    name: "extension/manifest.json",
+    file: "extension/manifest.json",
+    ...json("extension/manifest.json"),
+  },
   {
     name: "src-tauri/Cargo.toml",
     file: "src-tauri/Cargo.toml",
@@ -66,7 +74,10 @@ export function checkVersions(root, tag) {
   const distinct = new Set(Object.values(versions));
   if (distinct.size > 1) {
     problems.push(
-      "versions disagree: " + Object.entries(versions).map(([k, v]) => `${k}=${v}`).join(", "),
+      "versions disagree: " +
+        Object.entries(versions)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(", ")
     );
   }
   if (tag !== undefined) {

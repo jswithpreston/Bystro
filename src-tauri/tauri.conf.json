@@ -30,7 +30,7 @@
       "rpm",
       "appimage"
     ],
-    "category": "Network",
+    "category": "Utility",
     "shortDescription": "Parallel download accelerator",
     "icon": [
       "icons/32x32.png",
@@ -51,7 +51,8 @@
           "libgtk-3-0"
         ],
         "section": "net",
-        "priority": "optional"
+        "priority": "optional",
+        "desktopTemplate": "../packaging/bystro.desktop.hbs"
       },
       "rpm": {
         "release": "1",

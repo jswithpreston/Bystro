@@ -34,8 +34,14 @@ test("bump updates all four files and both lockfiles", () => {
   const dir = sandbox();
   writeVersion(dir, "9.8.7");
   for (const v of Object.values(readVersions(dir))) assert.equal(v, "9.8.7");
-  assert.equal(JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")).packages[""].version, "9.8.7");
-  assert.match(readFileSync(join(dir, "src-tauri/Cargo.lock"), "utf8"), /name = "bystro-desktop"\nversion = "9.8.7"/);
+  assert.equal(
+    JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")).packages[""].version,
+    "9.8.7"
+  );
+  assert.match(
+    readFileSync(join(dir, "src-tauri/Cargo.lock"), "utf8"),
+    /name = "bystro-desktop"\nversion = "9.8.7"/
+  );
   assert.deepEqual(checkVersions(dir, "v9.8.7"), []);
   assert.deepEqual(checkVersions(dir, "refs/tags/v9.8.7"), []);
 });
