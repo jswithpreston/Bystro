@@ -7,14 +7,26 @@ use crate::sqlite_db::{Database, DbDownloadItem};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+
+/// How long pause / delete wait for a cancelled engine task to wind down.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A running download: its cancellation token and the engine task, so that pause and
+/// delete can wait for the task to really stop.
+struct RunEntry {
+    token: CancellationToken,
+    handle: Option<JoinHandle<()>>,
+}
 
 #[derive(Clone)]
 pub struct DownloadManager {
     db: Database,
     temp_dir: Arc<PathBuf>,
     save_dir: Arc<PathBuf>,
-    running: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    running: Arc<Mutex<HashMap<String, RunEntry>>>,
     /// Browser cookies/referrer per download. Memory only: never persisted or logged,
     /// so an authenticated download cannot be resumed after Bystro restarts.
     contexts: Arc<Mutex<HashMap<String, RequestContext>>>,
@@ -54,7 +66,7 @@ impl DownloadManager {
         effective_connections(requested, self.settings().max_connections)
     }
 
-    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunEntry>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -101,7 +113,7 @@ impl DownloadManager {
         match self.running().get(id) {
             // Already picked up by the scheduler (rows are `queued` from the moment they are
             // inserted), so starting again is a no-op rather than an error.
-            Some(token) if !token.is_cancelled() => return Ok(()),
+            Some(e) if !e.token.is_cancelled() => return Ok(()),
             Some(_) => return Err("download is still stopping, try again in a moment".into()),
             None => {}
         }
@@ -120,11 +132,10 @@ impl DownloadManager {
         let max = settings
             .max_simultaneous_downloads
             .clamp(1, crate::dto::MAX_SIMULTANEOUS_LIMIT);
-        let mut picked: Vec<(DbDownloadItem, CancellationToken)> = Vec::new();
         {
             let mut running = self.running();
             // A cancelled task is on its way out and no longer holds a slot.
-            let active = running.values().filter(|t| !t.is_cancelled()).count();
+            let active = running.values().filter(|e| !e.token.is_cancelled()).count();
             if active >= max {
                 return;
             }
@@ -141,21 +152,34 @@ impl DownloadManager {
                 .take(max - active)
                 .collect();
             for row in waiting {
+                // Mark the row first: if that fails nothing is registered or spawned, so no
+                // stale `running` entry is left behind (the row stays queued for a retry).
+                if let Err(e) = self.db.update_status(&row.id, "downloading") {
+                    tracing::warn!("Could not mark [{}] downloading: {e}", row.id);
+                    continue;
+                }
                 let token = CancellationToken::new();
-                running.insert(row.id.clone(), token.clone());
-                picked.push((row, token));
+                let id = row.id.clone();
+                // Spawning does not block, so the entry and its handle appear atomically.
+                let handle = self.spawn_download(row, token.clone(), settings.max_connections);
+                running.insert(
+                    id,
+                    RunEntry {
+                        token,
+                        handle: Some(handle),
+                    },
+                );
             }
-        }
-        for (row, token) in picked {
-            self.spawn_download(row, token, settings.max_connections);
         }
     }
 
-    fn spawn_download(&self, row: DbDownloadItem, token: CancellationToken, max_conns: usize) {
+    fn spawn_download(
+        &self,
+        row: DbDownloadItem,
+        token: CancellationToken,
+        max_conns: usize,
+    ) -> JoinHandle<()> {
         let id = row.id.clone();
-        if let Err(e) = self.db.update_status(&id, "downloading") {
-            tracing::warn!("Could not mark [{id}] downloading: {e}");
-        }
         let task = DownloadTask {
             id: id.clone(),
             connections_count: effective_connections(Some(row.connections_count), max_conns),
@@ -189,7 +213,7 @@ impl DownloadManager {
             }
             this.running().remove(&id);
             this.schedule();
-        });
+        })
     }
 
     /// Path of a finished download, only if the file still exists inside the save directory
@@ -217,11 +241,26 @@ impl DownloadManager {
         }
     }
 
-    /// Stop the workers (progress is persisted by them) and mark the row paused.
-    pub fn pause(&self, id: &str) -> Result<(), String> {
-        if let Some(token) = self.running().get(id) {
-            token.cancel();
+    /// Cancel the download's task (if any) and wait, bounded, for it to finish so it is no
+    /// longer touching its files. Returns once the task is gone or the wait timed out.
+    async fn stop_and_wait(&self, id: &str) {
+        let handle = {
+            let mut running = self.running();
+            running.get_mut(id).and_then(|e| {
+                e.token.cancel();
+                e.handle.take()
+            })
+        };
+        if let Some(handle) = handle {
+            if tokio::time::timeout(STOP_TIMEOUT, handle).await.is_err() {
+                tracing::warn!("Download [{id}] did not stop within {STOP_TIMEOUT:?}; continuing");
+            }
         }
+    }
+
+    /// Stop the workers (progress is persisted by them) and mark the row paused.
+    pub async fn pause(&self, id: &str) -> Result<(), String> {
+        self.stop_and_wait(id).await;
         let result = self
             .db
             .update_status(id, "paused")
@@ -251,10 +290,8 @@ impl DownloadManager {
     }
 
     /// Cancel workers, remove the partial file and delete the row.
-    pub fn delete(&self, id: &str) -> Result<(), String> {
-        if let Some(token) = self.running().get(id) {
-            token.cancel();
-        }
+    pub async fn delete(&self, id: &str) -> Result<(), String> {
+        self.stop_and_wait(id).await;
         self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
         let result = self.db.delete_download(id).map_err(|e| e.to_string());

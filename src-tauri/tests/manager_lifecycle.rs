@@ -121,7 +121,7 @@ async fn delete_while_running_removes_row_and_part_file() {
     assert!(part.exists(), "download should have started writing");
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    m.delete("a").unwrap();
+    m.delete("a").await.unwrap();
     for _ in 0..100 {
         if !m.is_running("a") {
             break;
@@ -132,4 +132,55 @@ async fn delete_while_running_removes_row_and_part_file() {
     assert!(env.db.get_download("a").unwrap().is_none());
     assert!(!part.exists());
     assert!(std::fs::read_dir(env.dir.join("dl")).map_or(true, |mut d| d.next().is_none()));
+}
+
+#[tokio::test]
+async fn delete_returns_only_after_the_task_stopped_and_part_is_gone() {
+    let url = slow_server().await;
+    let env = Env::new();
+    env.add("a", &url);
+    let m = DownloadManager::new(env.db.clone(), env.dir.join("tmp"), env.dir.join("dl"));
+    m.start("a").unwrap();
+    let part = env.dir.join("tmp/a.part");
+    for _ in 0..100 {
+        if part.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(part.exists());
+    m.delete("a").await.unwrap();
+    // No polling: the engine task must already be finished and the file removed.
+    assert!(!m.is_running("a"));
+    assert!(!part.exists());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !part.exists(),
+        "a late write must not resurrect the part file"
+    );
+}
+
+/// Make every UPDATE on `downloads` fail, via a second connection to the same database file.
+fn break_status_updates(env: &Env) {
+    let conn = rusqlite::Connection::open(env.dir.join("t.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER no_updates BEFORE UPDATE ON downloads
+         BEGIN SELECT RAISE(ABORT, 'updates disabled'); END;",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn start_failure_leaves_no_running_entry() {
+    let url = slow_server().await;
+    let env = Env::new();
+    env.add("a", &url);
+    let m = DownloadManager::new(env.db.clone(), env.dir.join("tmp"), env.dir.join("dl"));
+    break_status_updates(&env);
+    assert!(m.start("a").is_err());
+    assert!(!m.is_running("a"));
+    // The scheduler path must not register a task either when the row cannot be marked.
+    m.schedule();
+    assert!(!m.is_running("a"));
+    assert!(!env.dir.join("tmp/a.part").exists());
 }

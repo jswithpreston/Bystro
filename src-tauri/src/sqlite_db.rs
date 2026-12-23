@@ -405,8 +405,10 @@ impl Database {
                 r.get(0)
             })
             .ok();
-        raw.and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or(defaults)
+        match raw {
+            Some(s) => AppSettings::from_stored(&s, &defaults),
+            None => defaults,
+        }
     }
 
     pub fn save_app_settings(&self, settings: &AppSettings) -> SqlResult<()> {
@@ -526,7 +528,7 @@ mod tests {
         assert_eq!(db.get_app_settings(defaults.clone()), defaults);
         let custom = AppSettings {
             max_connections: 8,
-            theme: "light".into(),
+            global_speed_limit: 1234,
             ..defaults.clone()
         };
         db.save_app_settings(&custom).unwrap();

@@ -32,6 +32,8 @@ md5 = "0.7"
 base64 = "0.22"
 libc = "0.2"
 tokio-util = "0.7"
+tauri-plugin-dialog = "2"
+ts-rs = "10"
 
 [dev-dependencies]
 proptest = "1"
