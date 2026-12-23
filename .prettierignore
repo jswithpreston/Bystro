@@ -1,0 +1,9 @@
+dist
+extension/dist
+src-tauri
+graphify-out
+node_modules
+coverage
+package-lock.json
+server.ts
+*.md

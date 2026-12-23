@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppSettings, DBState, DownloadItem } from "./types";
+import type { AppSettings, DBState, DaemonStatus, DownloadItem } from "./types";
 
 export interface LinkMeta {
   name: string;
@@ -31,6 +31,8 @@ export function errorMessage(err: unknown): string {
   return "Unknown error";
 }
 
+export const getDaemonStatus = () => invoke<DaemonStatus>("daemon_status");
+export const getRpcToken = () => invoke<string>("get_rpc_token");
 export const getState = () => invoke<DBState>("get_state");
 export const fetchMeta = (url: string) => invoke<LinkMeta>("fetch_meta", { url });
 export const addDownload = (req: NewDownload) => invoke<string>("add_download", { req });

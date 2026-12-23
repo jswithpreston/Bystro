@@ -30,6 +30,58 @@ pub struct DownloadTask {
     pub connections_count: usize,
     pub temp_dir: PathBuf,
     pub save_dir: PathBuf,
+    /// Browser context (cookies, referrer, user agent) for authenticated downloads.
+    /// Held in memory only; never written to the database or the logs.
+    pub request_context: RequestContext,
+}
+
+/// Request context forwarded by the browser extension so signed-URL and logged-in
+/// downloads work. Values are untrusted, so `headers()` drops anything that is not a
+/// valid header value, and the cookie is marked sensitive so it is never debug-printed.
+#[derive(Clone, Default)]
+pub struct RequestContext {
+    pub cookie: Option<String>,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl std::fmt::Debug for RequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestContext")
+            .field("cookie", &self.cookie.as_ref().map(|_| "<redacted>"))
+            .field("referer", &self.referer)
+            .field("user_agent", &self.user_agent)
+            .finish()
+    }
+}
+
+impl RequestContext {
+    const MAX_VALUE_BYTES: usize = 8 * 1024;
+
+    pub fn is_empty(&self) -> bool {
+        self.cookie.is_none() && self.referer.is_none() && self.user_agent.is_none()
+    }
+
+    pub fn headers(&self) -> reqwest::header::HeaderMap {
+        use reqwest::header::{HeaderMap, HeaderValue, COOKIE, REFERER, USER_AGENT};
+        let mut map = HeaderMap::new();
+        let mut put = |name, value: &Option<String>, sensitive: bool| {
+            let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+                return;
+            };
+            if v.len() > Self::MAX_VALUE_BYTES {
+                return;
+            }
+            if let Ok(mut hv) = HeaderValue::from_str(v) {
+                hv.set_sensitive(sensitive);
+                map.insert(name, hv);
+            }
+        };
+        put(COOKIE, &self.cookie, true);
+        put(REFERER, &self.referer, false);
+        put(USER_AGENT, &self.user_agent, false);
+        map
+    }
 }
 
 /// What the server told us about the resource.
@@ -112,7 +164,12 @@ pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
 }
 
 pub fn build_client() -> Result<reqwest::Client> {
+    build_client_with(reqwest::header::HeaderMap::new())
+}
+
+pub fn build_client_with(default_headers: reqwest::header::HeaderMap) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
+        .default_headers(default_headers)
         .tcp_keepalive(Some(Duration::from_secs(60)))
         .connect_timeout(Duration::from_secs(30))
         // Idle timeout per read, NOT a cap on the whole transfer, so long downloads work.
@@ -188,7 +245,7 @@ impl DownloadTask {
         tokio::fs::create_dir_all(&self.temp_dir).await?;
         let part = self.part_path();
 
-        let client = Arc::new(build_client()?);
+        let client = Arc::new(build_client_with(self.request_context.headers())?);
         let probe = tokio::select! {
             _ = cancel.cancelled() => return Ok(Outcome::Paused),
             p = probe(&client, &row.url) => p?,
@@ -364,12 +421,94 @@ mod tests {
     #[test]
     fn resume_requires_matching_validators_and_range_support() {
         let e = Some("\"a\"".to_string());
-        assert!(can_resume(&p(Some(10), true, Some("\"a\"")), 10, &e, &None, true, true));
-        assert!(!can_resume(&p(Some(10), true, Some("\"b\"")), 10, &e, &None, true, true));
-        assert!(!can_resume(&p(Some(11), true, Some("\"a\"")), 10, &e, &None, true, true));
-        assert!(!can_resume(&p(Some(10), false, Some("\"a\"")), 10, &e, &None, true, true));
-        assert!(!can_resume(&p(Some(10), true, Some("\"a\"")), 10, &e, &None, true, false));
-        assert!(!can_resume(&p(None, true, None), 0, &None, &None, true, true));
-        assert!(can_resume(&p(Some(10), true, None), 10, &None, &None, true, true));
+        assert!(can_resume(
+            &p(Some(10), true, Some("\"a\"")),
+            10,
+            &e,
+            &None,
+            true,
+            true
+        ));
+        assert!(!can_resume(
+            &p(Some(10), true, Some("\"b\"")),
+            10,
+            &e,
+            &None,
+            true,
+            true
+        ));
+        assert!(!can_resume(
+            &p(Some(11), true, Some("\"a\"")),
+            10,
+            &e,
+            &None,
+            true,
+            true
+        ));
+        assert!(!can_resume(
+            &p(Some(10), false, Some("\"a\"")),
+            10,
+            &e,
+            &None,
+            true,
+            true
+        ));
+        assert!(!can_resume(
+            &p(Some(10), true, Some("\"a\"")),
+            10,
+            &e,
+            &None,
+            true,
+            false
+        ));
+        assert!(!can_resume(
+            &p(None, true, None),
+            0,
+            &None,
+            &None,
+            true,
+            true
+        ));
+        assert!(can_resume(
+            &p(Some(10), true, None),
+            10,
+            &None,
+            &None,
+            true,
+            true
+        ));
+    }
+}
+
+#[cfg(test)]
+mod request_context_tests {
+    use super::RequestContext;
+
+    #[test]
+    fn builds_headers_and_skips_invalid_or_oversized_values() {
+        let ctx = RequestContext {
+            cookie: Some("a=b".into()),
+            referer: Some("https://x.example/".into()),
+            user_agent: Some("bad\r\nInjected: 1".into()),
+        };
+        let h = ctx.headers();
+        assert_eq!(h.get("cookie").unwrap(), "a=b");
+        assert!(h.get("cookie").unwrap().is_sensitive());
+        assert_eq!(h.get("referer").unwrap(), "https://x.example/");
+        assert!(
+            h.get("user-agent").is_none(),
+            "CRLF injection must be dropped"
+        );
+
+        let big = RequestContext {
+            cookie: Some("x".repeat(RequestContext::MAX_VALUE_BYTES + 1)),
+            ..Default::default()
+        };
+        assert!(big.headers().is_empty());
+        assert!(RequestContext::default().is_empty());
+        assert!(
+            !format!("{ctx:?}").contains("a=b"),
+            "cookie must not appear in Debug"
+        );
     }
 }

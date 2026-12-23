@@ -1,6 +1,6 @@
 // Owns the set of running download tasks so pause / resume / delete actually control workers.
 
-use crate::download_engine::{DownloadTask, Outcome};
+use crate::download_engine::{DownloadTask, Outcome, RequestContext};
 use crate::dto::AppSettings;
 use crate::sqlite_db::Database;
 use std::collections::HashMap;
@@ -14,6 +14,9 @@ pub struct DownloadManager {
     temp_dir: Arc<PathBuf>,
     save_dir: Arc<PathBuf>,
     running: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// Browser cookies/referrer per download. Memory only: never persisted or logged,
+    /// so an authenticated download cannot be resumed after Bystro restarts.
+    contexts: Arc<Mutex<HashMap<String, RequestContext>>>,
 }
 
 impl DownloadManager {
@@ -23,6 +26,7 @@ impl DownloadManager {
             temp_dir: Arc::new(temp_dir),
             save_dir: Arc::new(save_dir),
             running: Arc::new(Mutex::new(HashMap::new())),
+            contexts: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -40,6 +44,23 @@ impl DownloadManager {
 
     pub fn is_running(&self, id: &str) -> bool {
         self.running().contains_key(id)
+    }
+
+    /// Remember browser request context for `id` (used by `start` and later resumes).
+    pub fn set_request_context(&self, id: &str, ctx: RequestContext) {
+        if !ctx.is_empty() {
+            self.contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.to_string(), ctx);
+        }
+    }
+
+    pub fn forget_context(&self, id: &str) {
+        self.contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 
     /// Start (or resume) a download. Must be called inside a Tokio runtime.
@@ -60,19 +81,31 @@ impl DownloadManager {
             }
             running.insert(id.to_string(), token.clone());
         }
-        self.db.update_status(id, "downloading").map_err(|e| e.to_string())?;
+        self.db
+            .update_status(id, "downloading")
+            .map_err(|e| e.to_string())?;
 
         let task = DownloadTask {
             id: id.to_string(),
             connections_count: row.connections_count,
             temp_dir: (*self.temp_dir).clone(),
             save_dir: self.effective_save_dir(),
+            request_context: self
+                .contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(id)
+                .cloned()
+                .unwrap_or_default(),
         };
         let this = self.clone();
         let id = id.to_string();
         tokio::spawn(async move {
             match task.execute(&this.db, token).await {
-                Ok(Outcome::Completed) => tracing::info!("Download [{id}] finished"),
+                Ok(Outcome::Completed) => {
+                    tracing::info!("Download [{id}] finished");
+                    this.forget_context(&id);
+                }
                 Ok(Outcome::Paused) => {
                     this.db.update_status(&id, "paused").ok();
                 }
@@ -102,7 +135,9 @@ impl DownloadManager {
         if let Some(token) = self.running().get(id) {
             token.cancel();
         }
-        self.db.update_status(id, "paused").map_err(|e| e.to_string())
+        self.db
+            .update_status(id, "paused")
+            .map_err(|e| e.to_string())
     }
 
     pub fn resume(&self, id: &str) -> Result<(), String> {
@@ -114,6 +149,7 @@ impl DownloadManager {
         if let Some(token) = self.running().get(id) {
             token.cancel();
         }
+        self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
         self.db.delete_download(id).map_err(|e| e.to_string())
     }

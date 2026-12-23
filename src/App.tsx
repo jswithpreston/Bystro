@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import * as api from "./api";
+import { formatSize, formatETA } from "./format";
 import { DownloadItem, AppSettings, DBState } from "./types";
 import { SegmentVisualizer } from "./components/SegmentVisualizer";
-import { DevDocs } from "./components/DevDocs";
 import { AIOrganizer } from "./components/AIOrganizer";
-import { AIScheduler } from "./components/AIScheduler";
 import { BrowserIntegration } from "./components/BrowserIntegration";
 import { SettingsPanel } from "./components/SettingsPanel";
 import {
@@ -17,27 +16,20 @@ import {
   Cpu,
   Activity,
   Layers,
-  ChevronRight,
   Sparkles,
-  Clock,
   Chrome,
   Settings as SettingsIcon,
-  BookOpen,
-  Volume2,
-  FolderOpen,
-  HelpCircle,
   FileText,
   Video,
   Archive,
-  Terminal,
   RefreshCw,
   Sliders,
   CheckCircle2,
-  Globe
+  Globe,
 } from "lucide-react";
 
 // Recharts imports for rolling bandwidth visualization
-import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
+import { AreaChart, Area, ResponsiveContainer, Tooltip } from "recharts";
 
 // The AI Organizer needs a user-supplied Gemini key plus an engine-side call; neither exists
 // yet (roadmap 0.2 / 6.9). Keep the tab hidden until they do, rather than ship a dead feature.
@@ -50,14 +42,14 @@ export default function App() {
       maxConnections: 16,
       globalSpeedLimit: 0,
       theme: "dark",
-      clipboardMonitoring: true,
-      tcpOptimization: true,
       saveDirectory: "/home/user/Downloads/Bystro",
     },
     logs: [],
   });
 
-  const [activeTab, setActiveTab] = useState<"dashboard" | "ai" | "scheduler" | "browser" | "settings" | "docs">("dashboard");
+  const [activeTab, setActiveTab] = useState<"dashboard" | "ai" | "browser" | "settings">(
+    "dashboard"
+  );
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDownloadId, setSelectedDownloadId] = useState<string | null>(null);
@@ -99,7 +91,9 @@ export default function App() {
   // Initial load, then live snapshots pushed by the engine (no polling)
   useEffect(() => {
     if (!api.isEngineAvailable()) {
-      setErrorMsg("Bystro engine not reachable: open this UI through the desktop app (npm run tauri dev).");
+      setErrorMsg(
+        "Bystro engine not reachable: open this UI through the desktop app (npm run tauri dev)."
+      );
       return;
     }
     fetchState();
@@ -110,7 +104,10 @@ export default function App() {
         setState((prev) => ({ ...prev, downloads }));
         // refresh logs/settings when something finishes or fails
         if (downloads.some((d) => d.status === "completed" || d.status === "failed")) {
-          api.getState().then((data) => setState((prev) => ({ ...prev, logs: data.logs }))).catch(() => {});
+          api
+            .getState()
+            .then((data) => setState((prev) => ({ ...prev, logs: data.logs })))
+            .catch(() => {});
         }
       })
       .then((fn) => {
@@ -133,7 +130,10 @@ export default function App() {
     const speedInMB = totalSpeed / 1024 / 1024; // MB/s
 
     setSpeedHistory((prev) => {
-      const next = [...prev.slice(1), { time: Date.now(), speed: parseFloat(speedInMB.toFixed(2)) }];
+      const next = [
+        ...prev.slice(1),
+        { time: Date.now(), speed: parseFloat(speedInMB.toFixed(2)) },
+      ];
       return next;
     });
   }, [state.downloads]);
@@ -262,7 +262,9 @@ export default function App() {
   // Filter downloads  // Filter downloads
   const filteredDownloads = state.downloads.filter((item) => {
     const matchesCategory = selectedCategory === "all" || item.category === selectedCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || item.url.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch =
+      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.url.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
   });
 
@@ -272,25 +274,6 @@ export default function App() {
   const activeDownloads = state.downloads.filter((d) => d.status === "downloading");
   const globalSpeedBytes = activeDownloads.reduce((acc, curr) => acc + curr.speed, 0);
   const globalSpeedMB = (globalSpeedBytes / 1024 / 1024).toFixed(1);
-
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB", "TB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-  };
-
-  const formatETA = (seconds: number) => {
-    if (seconds === 9999 || seconds <= 0) return "Calculating...";
-    if (seconds < 60) return `${seconds}s`;
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    if (mins < 60) return `${mins}m ${secs}s`;
-    const hrs = Math.floor(mins / 60);
-    const remMins = mins % 60;
-    return `${hrs}h ${remMins}m`;
-  };
 
   const getCategoryIcon = (category: string) => {
     switch (category) {
@@ -332,8 +315,12 @@ export default function App() {
                 <Download className="w-4 h-4 text-emerald-400" />
               </div>
               <div>
-                <span className="font-sans font-bold text-zinc-100 tracking-tight block text-sm">Bystro</span>
-                <span className="text-[9px] text-zinc-500 font-mono block">PRESTRON DOWNLOADER</span>
+                <span className="font-sans font-bold text-zinc-100 tracking-tight block text-sm">
+                  Bystro
+                </span>
+                <span className="text-[9px] text-zinc-500 font-mono block">
+                  PRESTRON DOWNLOADER
+                </span>
               </div>
             </div>
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-[9px] border border-emerald-500/20">
@@ -392,19 +379,6 @@ export default function App() {
             )}
 
             <button
-              onClick={() => setActiveTab("scheduler")}
-              className={`w-full text-left px-3.5 py-2 rounded text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-                activeTab === "scheduler"
-                  ? "bg-zinc-900/50 text-zinc-100 border border-zinc-800"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/30 border border-transparent"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Clock className="w-4 h-4 text-zinc-400" /> Automation Scheduler
-              </span>
-            </button>
-
-            <button
               onClick={() => setActiveTab("browser")}
               className={`w-full text-left px-3.5 py-2 rounded text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
                 activeTab === "browser"
@@ -426,20 +400,7 @@ export default function App() {
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <SettingsIcon className="w-4 h-4 text-zinc-400" /> Engine & SQLite Settings
-              </span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("docs")}
-              className={`w-full text-left px-3.5 py-2 rounded text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-                activeTab === "docs"
-                  ? "bg-zinc-900/50 text-zinc-100 border border-zinc-800"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/30 border border-transparent"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <BookOpen className="w-4 h-4 text-zinc-400" /> Rust Architecture Specs
+                <SettingsIcon className="w-4 h-4 text-zinc-400" /> Settings
               </span>
             </button>
           </nav>
@@ -452,11 +413,31 @@ export default function App() {
               </span>
               <div className="px-3 space-y-1">
                 {[
-                  { id: "all", label: "All Packages", icon: <Layers className="w-3.5 h-3.5 text-zinc-400" /> },
-                  { id: "applications", label: "Applications", icon: <Cpu className="w-3.5 h-3.5 text-sky-400" /> },
-                  { id: "videos", label: "Videos / MP4", icon: <Video className="w-3.5 h-3.5 text-amber-400" /> },
-                  { id: "documents", label: "Documents", icon: <FileText className="w-3.5 h-3.5 text-indigo-400" /> },
-                  { id: "archives", label: "Archives", icon: <Archive className="w-3.5 h-3.5 text-teal-400" /> },
+                  {
+                    id: "all",
+                    label: "All Packages",
+                    icon: <Layers className="w-3.5 h-3.5 text-zinc-400" />,
+                  },
+                  {
+                    id: "applications",
+                    label: "Applications",
+                    icon: <Cpu className="w-3.5 h-3.5 text-sky-400" />,
+                  },
+                  {
+                    id: "videos",
+                    label: "Videos / MP4",
+                    icon: <Video className="w-3.5 h-3.5 text-amber-400" />,
+                  },
+                  {
+                    id: "documents",
+                    label: "Documents",
+                    icon: <FileText className="w-3.5 h-3.5 text-indigo-400" />,
+                  },
+                  {
+                    id: "archives",
+                    label: "Archives",
+                    icon: <Archive className="w-3.5 h-3.5 text-teal-400" />,
+                  },
                 ].map((cat) => (
                   <button
                     key={cat.id}
@@ -497,7 +478,10 @@ export default function App() {
 
           <div className="flex justify-between items-center text-[10px] font-mono text-zinc-500">
             <span>SAVE PATH:</span>
-            <span className="text-zinc-400 max-w-[120px] truncate" title={state.settings.saveDirectory}>
+            <span
+              className="text-zinc-400 max-w-[120px] truncate"
+              title={state.settings.saveDirectory}
+            >
               ~/Downloads/Bystro
             </span>
           </div>
@@ -528,7 +512,9 @@ export default function App() {
               {/* Rolling network throughput statistics */}
               <div className="hidden lg:flex items-center gap-6 text-right select-none pr-4">
                 <div>
-                  <span className="block text-[9px] font-mono text-zinc-500 uppercase">Throughput Graph (MB/s)</span>
+                  <span className="block text-[9px] font-mono text-zinc-500 uppercase">
+                    Throughput Graph (MB/s)
+                  </span>
                   <div className="w-36 h-8 mt-1">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart data={speedHistory}>
@@ -539,7 +525,11 @@ export default function App() {
                           </linearGradient>
                         </defs>
                         <Tooltip
-                          contentStyle={{ background: "#0c0c0e", border: "1px solid #27272a", fontSize: "10px" }}
+                          contentStyle={{
+                            background: "#0c0c0e",
+                            border: "1px solid #27272a",
+                            fontSize: "10px",
+                          }}
                           labelStyle={{ color: "#a1a1aa" }}
                         />
                         <Area
@@ -618,7 +608,10 @@ export default function App() {
                             </div>
 
                             {/* Download status / controls */}
-                            <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <div
+                              className="flex items-center gap-1.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               {item.status === "downloading" ? (
                                 <button
                                   onClick={() => pauseDownload(item.id)}
@@ -636,7 +629,10 @@ export default function App() {
                                   <Play className="w-3.5 h-3.5 text-emerald-400" />
                                 </button>
                               ) : (
-                                <span className="p-1 text-emerald-400 rounded-full bg-emerald-500/10" title="Completed">
+                                <span
+                                  className="p-1 text-emerald-400 rounded-full bg-emerald-500/10"
+                                  title="Completed"
+                                >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                 </span>
                               )}
@@ -657,7 +653,9 @@ export default function App() {
                               <span>
                                 {formatSize(item.downloaded)} / {formatSize(item.size)}
                               </span>
-                              <span className="text-zinc-300 font-semibold">{percent.toFixed(1)}%</span>
+                              <span className="text-zinc-300 font-semibold">
+                                {percent.toFixed(1)}%
+                              </span>
                             </div>
                             <div className="h-1 w-full bg-zinc-950 rounded-full overflow-hidden border border-zinc-900">
                               <div
@@ -665,8 +663,8 @@ export default function App() {
                                   item.status === "completed"
                                     ? "bg-emerald-500"
                                     : item.status === "downloading"
-                                    ? "bg-amber-500"
-                                    : "bg-zinc-600"
+                                      ? "bg-amber-500"
+                                      : "bg-zinc-600"
                                 }`}
                                 style={{ width: `${percent}%` }}
                               />
@@ -693,7 +691,9 @@ export default function App() {
 
                           {item.status === "paused" && (
                             <div className="flex items-center gap-2 mt-2.5 text-[10px] font-mono text-zinc-500">
-                              <span className="text-zinc-400 bg-zinc-800 px-1.5 rounded-sm border border-zinc-700">PAUSED</span>
+                              <span className="text-zinc-400 bg-zinc-800 px-1.5 rounded-sm border border-zinc-700">
+                                PAUSED
+                              </span>
                               <span>Preserved at {percent.toFixed(0)}% range limit</span>
                             </div>
                           )}
@@ -704,8 +704,12 @@ export default function App() {
                 ) : (
                   <div className="border border-dashed border-zinc-850 p-12 text-center rounded-lg bg-zinc-950/20 select-none">
                     <Download className="w-8 h-8 text-zinc-700 mx-auto mb-3" />
-                    <p className="text-xs text-zinc-400">No active downloads match current filters.</p>
-                    <p className="text-[11px] text-zinc-500 mt-1 font-mono">Press 'N' or paste a URL to initialize a connection.</p>
+                    <p className="text-xs text-zinc-400">
+                      No active downloads match current filters.
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-1 font-mono">
+                      Press 'N' or paste a URL to initialize a connection.
+                    </p>
                   </div>
                 )}
               </div>
@@ -715,16 +719,33 @@ export default function App() {
                 {selectedDownload ? (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
-                      <span className="text-xs font-mono text-zinc-400 uppercase tracking-wide">ACTIVE CONNECTION STATS</span>
-                      <span className="text-[10px] text-zinc-500 bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded">ID: {selectedDownload.id}</span>
+                      <span className="text-xs font-mono text-zinc-400 uppercase tracking-wide">
+                        ACTIVE CONNECTION STATS
+                      </span>
+                      <span className="text-[10px] text-zinc-500 bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded">
+                        ID: {selectedDownload.id}
+                      </span>
                     </div>
 
                     <div className="p-4 bg-zinc-900/40 rounded-lg border border-zinc-850 text-xs space-y-2">
-                      <div className="flex justify-between"><span className="text-zinc-500">Filename:</span><span className="text-zinc-200 font-sans truncate max-w-[240px]" title={selectedDownload.name}>{selectedDownload.name}</span></div>
-                      <div className="flex justify-between"><span className="text-zinc-500">Byte Size:</span><span className="text-zinc-200 font-mono">{selectedDownload.size.toLocaleString()} Bytes</span></div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Filename:</span>
+                        <span
+                          className="text-zinc-200 font-sans truncate max-w-[240px]"
+                          title={selectedDownload.name}
+                        >
+                          {selectedDownload.name}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Byte Size:</span>
+                        <span className="text-zinc-200 font-mono">
+                          {selectedDownload.size.toLocaleString()} Bytes
+                        </span>
+                      </div>
                     </div>
 
-                    <SegmentVisualizer item={selectedDownload} />
+                    <SegmentVisualizer item={selectedDownload} logs={state.logs} />
                   </div>
                 ) : (
                   <div className="h-full flex flex-col items-center justify-center text-center text-zinc-600 select-none font-mono text-xs">
@@ -743,12 +764,6 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === "scheduler" && (
-          <div className="flex-1 overflow-y-auto p-6 max-w-5xl mx-auto w-full custom-scrollbar">
-            <AIScheduler />
-          </div>
-        )}
-
         {activeTab === "browser" && (
           <div className="flex-1 overflow-y-auto p-6 max-w-5xl mx-auto w-full custom-scrollbar">
             <BrowserIntegration />
@@ -760,16 +775,8 @@ export default function App() {
             <SettingsPanel
               settings={state.settings}
               onSaveSettings={handleSaveSettings}
-              downloads={state.downloads}
-              logs={state.logs}
               onClearCompleted={clearCompleted}
             />
-          </div>
-        )}
-
-        {activeTab === "docs" && (
-          <div className="flex-1 overflow-y-auto p-6 max-w-5xl mx-auto w-full custom-scrollbar">
-            <DevDocs />
           </div>
         )}
       </main>
@@ -789,7 +796,9 @@ export default function App() {
             <div className="space-y-4">
               {/* URL Input */}
               <div>
-                <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">Target Resource URL</label>
+                <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">
+                  Target Resource URL
+                </label>
                 <input
                   type="text"
                   value={inputUrl}
@@ -810,30 +819,42 @@ export default function App() {
               {detectedMeta && (
                 <div className="p-4 bg-zinc-900/40 border border-zinc-850 rounded-lg grid grid-cols-2 gap-4 text-xs font-sans">
                   <div>
-                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">Local Filename</span>
+                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">
+                      Local Filename
+                    </span>
                     <input
                       type="text"
                       value={detectedMeta.name}
-                      onChange={(e) => setDetectedMeta((p: any) => ({ ...p, name: e.target.value }))}
+                      onChange={(e) =>
+                        setDetectedMeta((p: any) => ({ ...p, name: e.target.value }))
+                      }
                       className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 mt-1 text-xs text-zinc-300 font-sans"
                     />
                   </div>
                   <div>
-                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">Allocated Size</span>
+                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">
+                      Allocated Size
+                    </span>
                     <span className="block mt-1.5 text-zinc-300 font-mono font-semibold">
                       {formatSize(detectedMeta.size)} ({detectedMeta.size.toLocaleString()} Bytes)
                     </span>
                   </div>
                   <div>
-                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">Category Pack</span>
+                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">
+                      Category Pack
+                    </span>
                     <span className="block mt-1.5 capitalize text-zinc-300 flex items-center gap-1">
                       {getCategoryIcon(detectedMeta.category)} {detectedMeta.category}
                     </span>
                   </div>
                   <div>
-                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">Range requests support</span>
+                    <span className="block text-[10px] font-mono text-zinc-500 uppercase">
+                      Range requests support
+                    </span>
                     <span className="block mt-1.5 font-bold text-emerald-400">
-                      {detectedMeta.supportsRange ? "✓ SUPPORTED (Parallel slicing enabled)" : "✗ UNSUPPORTED (Slower single-thread fallback)"}
+                      {detectedMeta.supportsRange
+                        ? "✓ SUPPORTED (Parallel slicing enabled)"
+                        : "✗ UNSUPPORTED (Slower single-thread fallback)"}
                     </span>
                   </div>
                 </div>
@@ -842,7 +863,9 @@ export default function App() {
               {/* Extra Parameters */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">Worker Segment threads</label>
+                  <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">
+                    Worker Segment threads
+                  </label>
                   <select
                     value={connectionsCount}
                     onChange={(e) => setConnectionsCount(parseInt(e.target.value, 10))}
@@ -857,7 +880,9 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">Queue priority level</label>
+                  <label className="block text-[10px] font-mono text-zinc-500 uppercase mb-1">
+                    Queue priority level
+                  </label>
                   <select
                     value={priority}
                     onChange={(e: any) => setPriority(e.target.value)}
@@ -869,7 +894,6 @@ export default function App() {
                   </select>
                 </div>
               </div>
-
             </div>
 
             <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-zinc-900">

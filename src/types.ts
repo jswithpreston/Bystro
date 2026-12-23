@@ -30,8 +30,6 @@ export interface AppSettings {
   maxConnections: number;
   globalSpeedLimit: number; // 0 = unlimited, in bytes/sec
   theme: "dark" | "light";
-  clipboardMonitoring: boolean;
-  tcpOptimization: boolean;
   saveDirectory: string;
 }
 
@@ -39,4 +37,12 @@ export interface DBState {
   downloads: DownloadItem[];
   settings: AppSettings;
   logs: string[];
+}
+
+export interface DaemonStatus {
+  listening: boolean;
+  port: number;
+  bindError: string | null;
+  /** Unix seconds of the last authenticated request from the extension; null = never. */
+  lastExtensionSeen: number | null;
 }

@@ -5,6 +5,7 @@
 // (2) not come from a normal web origin, (3) present the secret bearer token, and
 // (4) be application/json with a small body.
 
+use crate::download_engine::RequestContext;
 use crate::download_manager::DownloadManager;
 use crate::security::{clamp_connections, name_from_url, sanitize_filename, validate_url};
 use crate::sqlite_db::{Database, NewDownload};
@@ -17,12 +18,61 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 64;
+
+/// What the UI can truthfully say about the daemon.
+#[derive(Default)]
+pub struct DaemonStatus {
+    listening: AtomicBool,
+    /// Unix seconds of the last request that passed every auth check; 0 = never.
+    last_extension_seen: AtomicI64,
+    bind_error: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonStatusSnapshot {
+    pub listening: bool,
+    pub port: u16,
+    pub bind_error: Option<String>,
+    pub last_extension_seen: Option<i64>,
+}
+
+impl DaemonStatus {
+    pub fn set_listening(&self) {
+        self.listening.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_bind_error(&self, msg: String) {
+        self.listening.store(false, Ordering::Relaxed);
+        *self.bind_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+    }
+
+    fn touch(&self) {
+        self.last_extension_seen
+            .store(chrono::Utc::now().timestamp(), Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self, port: u16) -> DaemonStatusSnapshot {
+        let seen = self.last_extension_seen.load(Ordering::Relaxed);
+        DaemonStatusSnapshot {
+            listening: self.listening.load(Ordering::Relaxed),
+            port,
+            bind_error: self
+                .bind_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            last_extension_seen: (seen > 0).then_some(seen),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct RpcContext {
@@ -30,6 +80,7 @@ pub struct RpcContext {
     pub manager: DownloadManager,
     pub token: Arc<String>,
     pub port: u16,
+    pub status: Arc<DaemonStatus>,
 }
 
 /// Load the pairing token from `path`, creating it (mode 0600 on Unix) on first run.
@@ -104,12 +155,14 @@ pub fn precheck(
     headers: &HeaderMap,
 ) -> Result<(), Response<Full<Bytes>>> {
     let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
-    let deny = |status: StatusCode, msg: &str| {
-        Err(json_response(status, json!({ "error": msg }), origin))
-    };
+    let deny =
+        |status: StatusCode, msg: &str| Err(json_response(status, json!({ "error": msg }), origin));
 
     // (1) DNS-rebinding defence
-    let host = headers.get(HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host = headers
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let ok_host = [
         format!("127.0.0.1:{}", ctx.port),
         format!("localhost:{}", ctx.port),
@@ -129,7 +182,10 @@ pub fn precheck(
             .status(StatusCode::NO_CONTENT)
             .header("Access-Control-Allow-Origin", origin.unwrap_or(""))
             .header("Access-Control-Allow-Methods", "POST, OPTIONS")
-            .header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            .header(
+                "Access-Control-Allow-Headers",
+                "Authorization, Content-Type",
+            )
             .header("Access-Control-Max-Age", "600")
             .header("Vary", "Origin")
             .body(Full::new(Bytes::new()))
@@ -214,6 +270,23 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         _ => name_from_url(&url),
     };
     let id = uuid::Uuid::new_v4().to_string();
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|v| !v.trim().is_empty())
+    };
+    // The page that linked to the file is only a hint, so accept it only if it is http(s).
+    let referer = text("referrer").filter(|r| validate_url(r).is_ok());
+    ctx.manager.set_request_context(
+        &id,
+        RequestContext {
+            cookie: text("cookies"),
+            referer,
+            user_agent: text("user_agent"),
+        },
+    );
     ctx.db
         .insert_download(&NewDownload {
             id: &id,
@@ -230,6 +303,7 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         .ok();
     if let Err(e) = ctx.manager.start(&id) {
         ctx.db.delete_download(&id).ok();
+        ctx.manager.forget_context(&id);
         return Err((-32603, e));
     }
     Ok(json!({ "status": "started", "download_id": id }))
@@ -248,6 +322,7 @@ async fn handle(
     if let Err(resp) = precheck(&ctx, &parts.method, &parts.headers) {
         return Ok(resp);
     }
+    ctx.status.touch(); // the request is authenticated: an extension is really talking to us
     match Limited::new(body, MAX_BODY_BYTES).collect().await {
         Ok(collected) => Ok(process_body(&ctx, &collected.to_bytes(), origin.as_deref())),
         Err(_) => Ok(json_response(
@@ -264,6 +339,7 @@ pub async fn bind(addr: &str) -> std::io::Result<tokio::net::TcpListener> {
 }
 
 pub async fn serve(listener: tokio::net::TcpListener, ctx: RpcContext) {
+    ctx.status.set_listening();
     tracing::info!("JSON-RPC extension daemon listening on port {}", ctx.port);
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -315,6 +391,7 @@ mod tests {
                 manager,
                 token: Arc::new("t".repeat(64)),
                 port: 18442,
+                status: Arc::new(DaemonStatus::default()),
             },
             dir,
         )
@@ -356,7 +433,12 @@ mod tests {
         );
         assert_eq!(status(&c, &Method::POST, &good), None);
 
-        let h = headers("evil.example:18442", Some(&auth), Some("application/json"), None);
+        let h = headers(
+            "evil.example:18442",
+            Some(&auth),
+            Some("application/json"),
+            None,
+        );
         assert_eq!(status(&c, &Method::POST, &h), Some(StatusCode::FORBIDDEN));
         let h = headers(
             "127.0.0.1:18442",
@@ -366,14 +448,20 @@ mod tests {
         );
         assert_eq!(status(&c, &Method::POST, &h), Some(StatusCode::FORBIDDEN));
         let h = headers("127.0.0.1:18442", None, Some("application/json"), None);
-        assert_eq!(status(&c, &Method::POST, &h), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(
+            status(&c, &Method::POST, &h),
+            Some(StatusCode::UNAUTHORIZED)
+        );
         let h = headers(
             "127.0.0.1:18442",
             Some("Bearer wrong"),
             Some("application/json"),
             None,
         );
-        assert_eq!(status(&c, &Method::POST, &h), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(
+            status(&c, &Method::POST, &h),
+            Some(StatusCode::UNAUTHORIZED)
+        );
         let h = headers("127.0.0.1:18442", Some(&auth), Some("text/plain"), None);
         assert_eq!(
             status(&c, &Method::POST, &h),
@@ -431,6 +519,21 @@ mod tests {
             "rejected requests must not queue anything"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn daemon_status_reports_real_state() {
+        let st = DaemonStatus::default();
+        let s = st.snapshot(18442);
+        assert!(!s.listening && s.last_extension_seen.is_none() && s.bind_error.is_none());
+        st.set_listening();
+        st.touch();
+        let s = st.snapshot(18442);
+        assert!(s.listening && s.last_extension_seen.is_some());
+        st.set_bind_error("address in use".into());
+        let s = st.snapshot(18442);
+        assert!(!s.listening);
+        assert_eq!(s.bind_error.as_deref(), Some("address in use"));
     }
 
     #[test]

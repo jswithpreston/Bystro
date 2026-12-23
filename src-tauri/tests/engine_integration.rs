@@ -22,6 +22,8 @@ struct Fixture {
     url: String,
     /// `start` offsets of every ranged GET the server saw.
     range_starts: Arc<Mutex<Vec<u64>>>,
+    /// `Cookie | Referer | User-Agent` of every request the server saw.
+    seen_ctx: Arc<Mutex<Vec<String>>>,
 }
 
 fn test_data(len: usize) -> Vec<u8> {
@@ -59,6 +61,8 @@ async fn spawn_server(data: Vec<u8>, ranges: bool, delay_ms: u64) -> Fixture {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/file.bin", listener.local_addr().unwrap());
     let log = Arc::clone(&range_starts);
+    let seen_ctx = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&seen_ctx);
     tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
@@ -66,11 +70,26 @@ async fn spawn_server(data: Vec<u8>, ranges: bool, delay_ms: u64) -> Fixture {
             };
             let data = Arc::clone(&data);
             let log = Arc::clone(&log);
+            let seen = Arc::clone(&seen);
             tokio::spawn(async move {
                 let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
                     let data = Arc::clone(&data);
                     let log = Arc::clone(&log);
+                    let seen = Arc::clone(&seen);
                     async move {
+                        let h = |n: &str| {
+                            req.headers()
+                                .get(n)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("-")
+                                .to_string()
+                        };
+                        seen.lock().unwrap().push(format!(
+                            "{}|{}|{}",
+                            h("cookie"),
+                            h("referer"),
+                            h("user-agent")
+                        ));
                         let total = data.len();
                         let mut b = Response::builder().header("ETag", "\"v1\"");
                         if ranges {
@@ -115,7 +134,11 @@ async fn spawn_server(data: Vec<u8>, ranges: bool, delay_ms: u64) -> Fixture {
             });
         }
     });
-    Fixture { url, range_starts }
+    Fixture {
+        url,
+        range_starts,
+        seen_ctx,
+    }
 }
 
 struct Env {
@@ -149,6 +172,7 @@ impl Env {
             connections_count: 4,
             temp_dir: self.dir.join("tmp"),
             save_dir: self.dir.join("dl"),
+            request_context: Default::default(),
         }
     }
 }
@@ -283,4 +307,31 @@ async fn failures_are_recorded_instead_of_hanging_in_downloading() {
         );
     }
     assert!(!manager.is_running("a"));
+}
+
+#[tokio::test]
+async fn browser_cookies_and_referrer_are_sent_on_every_request() {
+    let data = test_data(2 * 1024 * 1024 + 3);
+    let fx = spawn_server(data.clone(), true, 0).await;
+    let env = Env::new();
+    env.add("a", &fx.url);
+    let mut task = env.task("a");
+    task.request_context = bystro_desktop::download_engine::RequestContext {
+        cookie: Some("sid=abc123; theme=dark".into()),
+        referer: Some("https://example.org/page".into()),
+        user_agent: Some("TestBrowser/1.0".into()),
+    };
+    let out = task
+        .execute(&env.db, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(out, Outcome::Completed);
+    let seen = fx.seen_ctx.lock().unwrap();
+    assert!(seen.len() >= 3, "probe plus several segment requests");
+    for line in seen.iter() {
+        assert_eq!(
+            line, "sid=abc123; theme=dark|https://example.org/page|TestBrowser/1.0",
+            "every request must carry the browser context"
+        );
+    }
 }

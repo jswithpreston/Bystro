@@ -2,7 +2,7 @@
 
 > **High-Performance Multi-Threaded Download Manager** — Built with Rust (Tokio) + React + Tauri 2.0
 
-Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput on high-speed connections. Features embedded SQLite for crash-resilient state, real-time segment visualization, AI-powered file categorization, and a local JSON-RPC daemon (`localhost:18442`) for browser extension interception.
+Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput on high-speed connections. Features embedded SQLite for crash-resilient state, real-time segment visualization, automatic file categorization by type, and a local JSON-RPC daemon (`localhost:18442`) for browser extension interception.
 
 ---
 
@@ -12,8 +12,8 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 - **🌐 Browser Integration** — Local daemon intercepts downloads from Firefox, Chrome, Brave, Edge, Zen, Arc, Opera
 - **💾 Crash-Resilient State** — Embedded SQLite persists progress; resume interrupted downloads instantly
 - **📊 Real-Time Telemetry** — Live segment visualizer showing speed, progress, and active connections
-- **🤖 AI File Organizer** — Auto-categorizes by extension/MIME (Apps, ISOs, Media, Docs, Archives)
-- **📦 Cross-Platform** — Linux (`.deb`, `.rpm`, `AppImage`, `Flatpak`, `tar.gz`), Windows, macOS via Tauri
+- **🗂️ Auto-categorization** — Files are sorted into categories by extension and MIME type (a fixed rule set, not AI). The optional AI Organizer is advisory only and is currently disabled until in-app API-key support exists
+- **📦 Linux first** — v1 targets Linux (Tauri bundles: `.deb`, `.rpm`, `AppImage`). Windows and macOS are out of scope until Linux is solid
 
 ---
 
@@ -23,8 +23,6 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 - **Rust** 1.75+ (`rustup`)
 - **Node.js** 18+ and **npm** 10+
 - Linux: `pkg-config libssl-dev libsqlite3-dev libwebkit2gtk-4.1-dev` (or distro equivalents)
-- Windows: Visual Studio Build Tools + WebView2 Runtime
-- macOS: Xcode Command Line Tools
 
 ### Development
 
@@ -93,9 +91,12 @@ chmod +x packaging/build-all-linux-packages.sh
 
 ## 🦊 Browser Extension
 
-1. Install the **Bystro WebExtension** (Firefox/Chrome/Edge/Brave/Arc/Zen)
-2. Click any download link — extension sends `catch_download` JSON-RPC to `http://127.0.0.1:18442`
-3. Bystro opens acceleration dialog and starts parallel download
+1. Build the per-browser packages: `npm run build:extension` → `extension/dist/chrome` and `extension/dist/firefox`
+   (Chrome/Edge/Brave: *Load unpacked* on the `chrome` folder; Firefox: *Load Temporary Add-on* on `firefox/manifest.json`)
+2. **Pair it once:** in the Bystro app open *Browser Integration*, copy the key, and paste it into the extension's settings page. Bystro rejects any request without it.
+3. Click a download link. The extension pauses the browser's copy and sends the URL to `http://127.0.0.1:18442` (`catch_download`); Bystro reads the real size and name from the server and starts the parallel download. If Bystro isn't running, the browser download continues as normal.
+
+Logged-in or signed-URL downloads need *Settings → Send cookies to Bystro* (grants the optional all-sites permission). Cookies are kept in memory only, so such a download can't be resumed after Bystro restarts. Links on pages where interception is blocked can be sent from the popup or the *Download with Bystro* right-click menu.
 
 Extension source: `./extension/` (Manifest V3)
 
@@ -138,3 +139,9 @@ Extension source: `./extension/` (Manifest V3)
 MIT License — Copyright (c) 2026 Preston Munu / Prestron Systems
 
 See [LICENSE](LICENSE) for full text.
+
+---
+
+## Not in v1
+
+These are deliberately not implemented, so the app does not pretend to offer them: download scheduler and post-download actions (shutdown/suspend/run script), clipboard link monitoring, proxy support, per-download custom headers, system tray, drag-and-drop URLs, queue import/export, Flatpak and Windows/macOS builds.

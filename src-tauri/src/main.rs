@@ -3,10 +3,10 @@
 
 use bystro_desktop::{
     commands,
+    download_manager::DownloadManager,
     dto::SpeedTracker,
     progress,
-    download_manager::DownloadManager,
-    rpc_daemon::{self, RpcContext},
+    rpc_daemon::{self, DaemonStatus, RpcContext},
     sqlite_db::Database,
     state::AppState,
 };
@@ -39,12 +39,15 @@ fn main() {
             let manager = DownloadManager::new(db.clone(), data_dir.join("partial"), save_dir);
             manager.recover_interrupted();
 
+            let daemon = Arc::new(DaemonStatus::default());
             let ctx = RpcContext {
                 db: db.clone(),
                 manager: manager.clone(),
                 token: Arc::clone(&token),
                 port: 18442,
+                status: Arc::clone(&daemon),
             };
+            let bind_status = Arc::clone(&daemon);
             let log_db = db.clone();
             tauri::async_runtime::spawn(async move {
                 match rpc_daemon::bind(RPC_ADDR).await {
@@ -54,6 +57,7 @@ fn main() {
                             "Browser extension daemon could not start on {RPC_ADDR}: {e}. Is another Bystro instance running?"
                         );
                         tracing::error!("{msg}");
+                        bind_status.set_bind_error(msg.clone());
                         log_db.log(&msg).ok();
                     }
                 }
@@ -70,6 +74,7 @@ fn main() {
                 db,
                 manager,
                 rpc_token: token,
+                daemon,
                 speeds,
             });
             Ok(())
@@ -82,6 +87,7 @@ fn main() {
             commands::get_state,
             commands::save_settings,
             commands::get_rpc_token,
+            commands::daemon_status,
             commands::fetch_meta,
             commands::clear_completed,
             commands::ai_organize

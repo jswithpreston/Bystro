@@ -39,8 +39,10 @@ jobs:
       - name: Run clippy
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
-      - name: Type-check frontend
+      - name: Type-check and lint frontend
         run: npm run lint
+      - name: Check formatting (Prettier)
+        run: npm run format:check
 
   test:
     name: Test
@@ -61,9 +63,77 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run build
-      - name: Run tests
+      - name: Run Rust tests (unit, property and integration)
         working-directory: src-tauri
         run: cargo test --all
+      - name: Run frontend tests
+        run: npm test
+      - name: Run extension tests
+        run: npm run test:extension
+
+  e2e:
+    name: End-to-end (Chromium + extension + daemon)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - name: Build the headless daemon
+        working-directory: src-tauri
+        run: cargo build --bin bystro-dev-daemon
+      - run: npx playwright install --with-deps chromium
+      - name: Run e2e
+        run: npm run test:e2e
+        env:
+          BYSTRO_DEV_DAEMON: ${{ github.workspace }}/src-tauri/target/debug/bystro-dev-daemon
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    # Reporting only: a coverage dip should not block a merge.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: npm ci
+      - run: npm run build
+      - name: Rust coverage
+        working-directory: src-tauri
+        run: cargo llvm-cov --all --lcov --output-path lcov.info --summary-only
+      - name: Frontend coverage
+        run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            src-tauri/lcov.info
+            coverage/lcov.info
 
   audit:
     name: Audit
@@ -118,11 +188,17 @@ jobs:
     needs: [lint]
     steps:
       - uses: actions/checkout@v4
-      - name: Build extension
-        working-directory: extension
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test extension
+        run: node --test "extension/test/*.test.mjs"
+      - name: Build extension packages
+        run: node extension/build.mjs
+      - name: Zip per-browser packages
         run: |
-          zip -r ../bystro-firefox.zip . -x "*.git*"
-          zip -r ../bystro-chrome.zip . -x "*.git*"
+          (cd extension/dist/chrome && zip -r ../../../bystro-chrome.zip .)
+          (cd extension/dist/firefox && zip -r ../../../bystro-firefox.zip .)
       - name: Upload extension
         uses: actions/upload-artifact@v4
         with:

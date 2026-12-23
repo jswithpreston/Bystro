@@ -147,3 +147,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Whatever a remote server or page sends, the result is one safe path component.
+        #[test]
+        fn sanitized_names_are_always_a_single_safe_component(raw in "\\PC{0,400}") {
+            let name = sanitize_filename(&raw);
+            prop_assert!(!name.is_empty());
+            prop_assert!(name.len() <= 200);
+            prop_assert!(name != "." && name != "..");
+            prop_assert!(!name.contains('/') && !name.contains('\\'));
+            prop_assert!(!name.chars().any(|c| c.is_control()));
+            let dir = std::path::Path::new("/save");
+            let joined = dir.join(&name);
+            prop_assert_eq!(joined.parent(), Some(dir));
+        }
+
+        #[test]
+        fn traversal_attempts_never_escape(prefix in "(\\.\\./|\\.\\.\\\\|/|\\\\){0,6}", leaf in "[a-z]{1,8}") {
+            let name = sanitize_filename(&format!("{prefix}{leaf}"));
+            prop_assert_eq!(name, leaf);
+        }
+
+        #[test]
+        fn url_validation_only_accepts_http_and_https(raw in "\\PC{0,120}") {
+            if let Ok(u) = validate_url(&raw) {
+                prop_assert!(u.scheme() == "http" || u.scheme() == "https");
+                prop_assert!(u.host_str().is_some());
+            }
+        }
+    }
+}

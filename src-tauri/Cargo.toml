@@ -30,6 +30,17 @@ sha2 = "0.10"
 hex = "0.4"
 tokio-util = "0.7"
 
+[dev-dependencies]
+proptest = "1"
+
+[[bin]]
+name = "bystro-dev-daemon"
+path = "src/bin/dev_daemon.rs"
+
+[[bin]]
+name = "bystro-desktop"
+path = "src/main.rs"
+
 [lib]
 name = "bystro_desktop"
 crate-type = ["rlib"]

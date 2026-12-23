@@ -319,3 +319,24 @@ mod tests {
         assert!(backoff(50) <= Duration::from_millis(30_250));
     }
 }
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Hostile Content-Range values never panic, and valid ones round-trip.
+        #[test]
+        fn content_range_parser_never_panics(v in "\\PC{0,80}") {
+            let _ = parse_content_range(&v);
+        }
+
+        #[test]
+        fn content_range_round_trips(a in 0u64..u64::MAX / 2, len in 0u64..1_000_000, total in 0u64..u64::MAX / 2) {
+            let b = a + len;
+            let parsed = parse_content_range(&format!("bytes {a}-{b}/{total}"));
+            prop_assert_eq!(parsed, Some((a, b)));
+        }
+    }
+}

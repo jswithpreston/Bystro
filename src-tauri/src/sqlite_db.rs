@@ -3,10 +3,10 @@
 // `Database` is a cheap-to-clone handle around a single connection. Every public method takes
 // the connection lock exactly once, and multi-statement updates run in one transaction.
 
+use crate::dto::AppSettings;
 use crate::segment_allocator::SegmentRange;
 use rusqlite::{params, Connection, Result as SqlResult, Row};
 use serde::{Deserialize, Serialize};
-use crate::dto::AppSettings;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -59,7 +59,8 @@ pub struct NewDownload<'a> {
     pub connections_count: usize,
 }
 
-const DOWNLOAD_COLS: &str = "id, name, url, total_size, downloaded_bytes, status, priority, category, \
+const DOWNLOAD_COLS: &str =
+    "id, name, url, total_size, downloaded_bytes, status, priority, category, \
      connections_count, created_at, completed_at, etag, last_modified, checksum, checksum_type, \
      error, final_path, accept_ranges";
 
@@ -206,7 +207,10 @@ impl Database {
     pub fn replace_segments(&self, download_id: &str, segments: &[SegmentRange]) -> SqlResult<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM segments WHERE download_id = ?1", params![download_id])?;
+        tx.execute(
+            "DELETE FROM segments WHERE download_id = ?1",
+            params![download_id],
+        )?;
         for seg in segments {
             tx.execute(
                 "INSERT INTO segments (download_id, segment_id, start_byte, end_byte, downloaded, status)
@@ -331,9 +335,12 @@ impl Database {
     pub fn get_app_settings(&self, defaults: AppSettings) -> AppSettings {
         let raw: Option<String> = self
             .conn()
-            .query_row("SELECT value FROM settings WHERE key = 'app'", [], |r| r.get(0))
+            .query_row("SELECT value FROM settings WHERE key = 'app'", [], |r| {
+                r.get(0)
+            })
             .ok();
-        raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(defaults)
+        raw.and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(defaults)
     }
 
     pub fn save_app_settings(&self, settings: &AppSettings) -> SqlResult<()> {
@@ -393,7 +400,8 @@ mod tests {
         let (db, path) = temp_db();
         drop(db);
         let db = Database::init(path.to_str().unwrap()).expect("second init");
-        db.insert_download(&new_dl("a")).expect("downloads table exists");
+        db.insert_download(&new_dl("a"))
+            .expect("downloads table exists");
         let d = db.get_download("a").unwrap().unwrap();
         assert_eq!(d.status, "queued");
         assert!(d.error.is_none());
@@ -405,8 +413,16 @@ mod tests {
         let (db, path) = temp_db();
         db.insert_download(&new_dl("a")).unwrap();
         let segs = vec![
-            SegmentRange { id: 0, start_byte: 0, end_byte: 4 },
-            SegmentRange { id: 1, start_byte: 5, end_byte: 9 },
+            SegmentRange {
+                id: 0,
+                start_byte: 0,
+                end_byte: 4,
+            },
+            SegmentRange {
+                id: 1,
+                start_byte: 5,
+                end_byte: 9,
+            },
         ];
         db.replace_segments("a", &segs).unwrap();
         db.update_segment_progress("a", 0, 5, "completed").unwrap();
@@ -430,7 +446,10 @@ mod tests {
         assert_eq!(db.get_download("a").unwrap().unwrap().completed_at, done_at);
         db.set_failed("a", "boom").unwrap();
         let d = db.get_download("a").unwrap().unwrap();
-        assert_eq!((d.status.as_str(), d.error.as_deref()), ("failed", Some("boom")));
+        assert_eq!(
+            (d.status.as_str(), d.error.as_deref()),
+            ("failed", Some("boom"))
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -439,7 +458,11 @@ mod tests {
         let (db, path) = temp_db();
         let defaults = AppSettings::defaults("/tmp/d".into());
         assert_eq!(db.get_app_settings(defaults.clone()), defaults);
-        let custom = AppSettings { max_connections: 8, theme: "light".into(), ..defaults.clone() };
+        let custom = AppSettings {
+            max_connections: 8,
+            theme: "light".into(),
+            ..defaults.clone()
+        };
         db.save_app_settings(&custom).unwrap();
         assert_eq!(db.get_app_settings(defaults), custom);
         let _ = std::fs::remove_file(&path);

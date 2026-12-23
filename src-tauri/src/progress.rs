@@ -18,7 +18,9 @@ pub async fn run_emitter(app: tauri::AppHandle, db: Database, tracker: SharedTra
     let mut was_active = false;
     loop {
         interval.tick().await;
-        let Ok(rows) = db.get_all_downloads() else { continue };
+        let Ok(rows) = db.get_all_downloads() else {
+            continue;
+        };
         let active = rows
             .iter()
             .any(|r| matches!(r.status.as_str(), "queued" | "downloading"));

@@ -46,8 +46,6 @@ pub struct AppSettings {
     pub max_connections: usize,
     pub global_speed_limit: u64,
     pub theme: String,
-    pub clipboard_monitoring: bool,
-    pub tcp_optimization: bool,
     pub save_directory: String,
 }
 
@@ -57,8 +55,6 @@ impl AppSettings {
             max_connections: 16,
             global_speed_limit: 0,
             theme: "dark".into(),
-            clipboard_monitoring: false,
-            tcp_optimization: true,
             save_directory,
         }
     }
@@ -328,9 +324,29 @@ mod tests {
     fn settings_validation() {
         let ok = AppSettings::defaults("/tmp/x".into());
         assert!(ok.validate().is_ok());
-        assert!(AppSettings { max_connections: 0, ..ok.clone() }.validate().is_err());
-        assert!(AppSettings { max_connections: 33, ..ok.clone() }.validate().is_err());
-        assert!(AppSettings { theme: "blue".into(), ..ok.clone() }.validate().is_err());
-        assert!(AppSettings { save_directory: "relative/dir".into(), ..ok }.validate().is_err());
+        assert!(AppSettings {
+            max_connections: 0,
+            ..ok.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(AppSettings {
+            max_connections: 33,
+            ..ok.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(AppSettings {
+            theme: "blue".into(),
+            ..ok.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(AppSettings {
+            save_directory: "relative/dir".into(),
+            ..ok
+        }
+        .validate()
+        .is_err());
     }
 }

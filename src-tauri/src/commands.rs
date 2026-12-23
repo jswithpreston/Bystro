@@ -62,7 +62,11 @@ pub async fn add_download(
             name: &name,
             url: url.as_str(),
             total_size: req.size,
-            category: if category.is_empty() { "other" } else { &category },
+            category: if category.is_empty() {
+                "other"
+            } else {
+                &category
+            },
             priority,
             connections_count: clamp_connections(req.connections_count),
         })
@@ -138,4 +142,12 @@ pub async fn ai_organize(_prompt: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn get_rpc_token(state: State<'_, AppState>) -> Result<String, String> {
     Ok(state.rpc_token.as_ref().clone())
+}
+
+/// Real daemon state for the Browser Integration tab.
+#[tauri::command]
+pub async fn daemon_status(
+    state: State<'_, AppState>,
+) -> Result<crate::rpc_daemon::DaemonStatusSnapshot, String> {
+    Ok(state.daemon.snapshot(18442))
 }

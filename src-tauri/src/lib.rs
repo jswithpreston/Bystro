@@ -1,8 +1,8 @@
 // Bystro Rust core library module exports
 pub mod commands;
 pub mod download_engine;
-pub mod dto;
 pub mod download_manager;
+pub mod dto;
 pub mod meta;
 pub mod progress;
 pub mod rpc_daemon;

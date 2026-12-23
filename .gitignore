@@ -15,3 +15,5 @@ downloads.json
 bystro_data.db*
 downloads/
 downloads_temp/
+test-results/
+playwright-report/

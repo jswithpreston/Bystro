@@ -80,8 +80,10 @@ pub fn categorize(name: &str, content_type: &str) -> &'static str {
         || ["zip", "tar", "gz", "xz", "7z", "rar", "bz2", "zst"].contains(&ext)
     {
         "archives"
-    } else if ["iso", "exe", "msi", "deb", "rpm", "appimage", "dmg", "apk", "flatpak"]
-        .contains(&ext)
+    } else if [
+        "iso", "exe", "msi", "deb", "rpm", "appimage", "dmg", "apk", "flatpak",
+    ]
+    .contains(&ext)
     {
         "applications"
     } else {
@@ -133,8 +135,10 @@ mod tests {
         );
         // filename* wins over filename
         assert_eq!(
-            parse_content_disposition(r#"attachment; filename="fallback.txt"; filename*=UTF-8''real.txt"#)
-                .as_deref(),
+            parse_content_disposition(
+                r#"attachment; filename="fallback.txt"; filename*=UTF-8''real.txt"#
+            )
+            .as_deref(),
             Some("real.txt")
         );
         assert_eq!(parse_content_disposition("inline"), None);
@@ -143,7 +147,8 @@ mod tests {
 
     #[test]
     fn hostile_disposition_is_neutralized_by_sanitizer() {
-        let raw = parse_content_disposition(r#"attachment; filename="../../etc/cron.d/x""#).unwrap();
+        let raw =
+            parse_content_disposition(r#"attachment; filename="../../etc/cron.d/x""#).unwrap();
         assert_eq!(sanitize_filename(&raw), "x");
     }
 
@@ -161,7 +166,10 @@ mod tests {
         assert_eq!(categorize("a.bin", "video/mp4"), "videos");
         assert_eq!(categorize("a.pdf", ""), "documents");
         assert_eq!(categorize("a.tar.gz", ""), "archives");
-        assert_eq!(categorize("ubuntu.iso", "application/octet-stream"), "applications");
+        assert_eq!(
+            categorize("ubuntu.iso", "application/octet-stream"),
+            "applications"
+        );
         assert_eq!(categorize("noext", ""), "other");
     }
 }
