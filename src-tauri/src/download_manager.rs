@@ -2,7 +2,8 @@
 
 use crate::download_engine::{DownloadTask, Outcome, RequestContext};
 use crate::dto::AppSettings;
-use crate::sqlite_db::Database;
+use crate::rate_limit::RateLimiter;
+use crate::sqlite_db::{Database, DbDownloadItem};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -17,17 +18,40 @@ pub struct DownloadManager {
     /// Browser cookies/referrer per download. Memory only: never persisted or logged,
     /// so an authenticated download cannot be resumed after Bystro restarts.
     contexts: Arc<Mutex<HashMap<String, RequestContext>>>,
+    /// Global bandwidth limit shared by every worker of every download.
+    limiter: RateLimiter,
 }
 
 impl DownloadManager {
     pub fn new(db: Database, temp_dir: PathBuf, save_dir: PathBuf) -> Self {
-        Self {
+        let this = Self {
             db,
             temp_dir: Arc::new(temp_dir),
             save_dir: Arc::new(save_dir),
             running: Arc::new(Mutex::new(HashMap::new())),
             contexts: Arc::new(Mutex::new(HashMap::new())),
-        }
+            limiter: RateLimiter::unlimited(),
+        };
+        this.limiter.set_rate(this.settings().global_speed_limit);
+        this
+    }
+
+    pub fn limiter(&self) -> &RateLimiter {
+        &self.limiter
+    }
+
+    /// Apply saved settings to live state: the speed limit takes effect for downloads that
+    /// are already running, and a higher concurrency limit starts waiting downloads.
+    /// Must be called inside a Tokio runtime.
+    pub fn apply_settings(&self, settings: &AppSettings) {
+        self.limiter.set_rate(settings.global_speed_limit);
+        self.schedule();
+    }
+
+    /// Connections for a new download: the requested number (or the setting when the caller
+    /// has no preference), never above the user's `maxConnections`.
+    pub fn connections_for(&self, requested: Option<usize>) -> usize {
+        effective_connections(requested, self.settings().max_connections)
     }
 
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
@@ -63,7 +87,8 @@ impl DownloadManager {
             .remove(id);
     }
 
-    /// Start (or resume) a download. Must be called inside a Tokio runtime.
+    /// Queue a download (or resume one). It starts at once if a slot is free, otherwise it
+    /// stays `queued` until one frees up. Must be called inside a Tokio runtime.
     pub fn start(&self, id: &str) -> Result<(), String> {
         let row = self
             .db
@@ -73,33 +98,79 @@ impl DownloadManager {
         if row.status == "completed" {
             return Err("download already completed".into());
         }
-        let token = CancellationToken::new();
-        {
-            let mut running = self.running();
-            if running.contains_key(id) {
-                return Err("download is already running".into());
-            }
-            running.insert(id.to_string(), token.clone());
+        match self.running().get(id) {
+            // Already picked up by the scheduler (rows are `queued` from the moment they are
+            // inserted), so starting again is a no-op rather than an error.
+            Some(token) if !token.is_cancelled() => return Ok(()),
+            Some(_) => return Err("download is still stopping, try again in a moment".into()),
+            None => {}
         }
         self.db
-            .update_status(id, "downloading")
+            .update_status(id, "queued")
             .map_err(|e| e.to_string())?;
+        self.schedule();
+        Ok(())
+    }
 
+    /// Fill free slots from the queue: high priority first, then oldest first.
+    /// A download that was paused or deleted while waiting is no longer `queued`, so it is
+    /// never picked. Must be called inside a Tokio runtime.
+    pub fn schedule(&self) {
+        let settings = self.settings();
+        let max = settings
+            .max_simultaneous_downloads
+            .clamp(1, crate::dto::MAX_SIMULTANEOUS_LIMIT);
+        let mut picked: Vec<(DbDownloadItem, CancellationToken)> = Vec::new();
+        {
+            let mut running = self.running();
+            // A cancelled task is on its way out and no longer holds a slot.
+            let active = running.values().filter(|t| !t.is_cancelled()).count();
+            if active >= max {
+                return;
+            }
+            let queued = match self.db.queued_downloads() {
+                Ok(q) => q,
+                Err(e) => {
+                    tracing::warn!("Failed to read the download queue: {e}");
+                    return;
+                }
+            };
+            let waiting: Vec<DbDownloadItem> = queued
+                .into_iter()
+                .filter(|r| !running.contains_key(&r.id))
+                .take(max - active)
+                .collect();
+            for row in waiting {
+                let token = CancellationToken::new();
+                running.insert(row.id.clone(), token.clone());
+                picked.push((row, token));
+            }
+        }
+        for (row, token) in picked {
+            self.spawn_download(row, token, settings.max_connections);
+        }
+    }
+
+    fn spawn_download(&self, row: DbDownloadItem, token: CancellationToken, max_conns: usize) {
+        let id = row.id.clone();
+        if let Err(e) = self.db.update_status(&id, "downloading") {
+            tracing::warn!("Could not mark [{id}] downloading: {e}");
+        }
         let task = DownloadTask {
-            id: id.to_string(),
-            connections_count: row.connections_count,
+            id: id.clone(),
+            connections_count: effective_connections(Some(row.connections_count), max_conns),
             temp_dir: (*self.temp_dir).clone(),
             save_dir: self.effective_save_dir(),
             request_context: self
                 .contexts
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(id)
+                .get(&id)
                 .cloned()
                 .unwrap_or_default(),
+            limiter: self.limiter.clone(),
         };
         let this = self.clone();
-        let id = id.to_string();
         tokio::spawn(async move {
             match task.execute(&this.db, token).await {
                 Ok(Outcome::Completed) => {
@@ -117,8 +188,24 @@ impl DownloadManager {
                 }
             }
             this.running().remove(&id);
+            this.schedule();
         });
-        Ok(())
+    }
+
+    /// Path of a finished download, only if the file still exists inside the save directory
+    /// (the configured one or the built-in default, in case the setting changed since).
+    pub fn finished_file(&self, id: &str) -> Result<PathBuf, String> {
+        let row = self
+            .db
+            .get_download(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "download not found".to_string())?;
+        if row.status != "completed" {
+            return Err("the download has not finished".into());
+        }
+        let path = PathBuf::from(row.final_path.ok_or("no file path was recorded")?);
+        crate::security::existing_path_within(&self.effective_save_dir(), &path)
+            .or_else(|_| crate::security::existing_path_within(&self.save_dir, &path))
     }
 
     fn effective_save_dir(&self) -> PathBuf {
@@ -135,9 +222,28 @@ impl DownloadManager {
         if let Some(token) = self.running().get(id) {
             token.cancel();
         }
-        self.db
+        let result = self
+            .db
             .update_status(id, "paused")
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        self.schedule(); // the slot is free now
+        result
+    }
+
+    /// Restart a failed download from the queue.
+    pub fn retry(&self, id: &str) -> Result<(), String> {
+        let row = self
+            .db
+            .get_download(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "download not found".to_string())?;
+        if row.status != "failed" {
+            return Err(format!(
+                "only failed downloads can be retried (this one is {})",
+                row.status
+            ));
+        }
+        self.start(id)
     }
 
     pub fn resume(&self, id: &str) -> Result<(), String> {
@@ -151,7 +257,9 @@ impl DownloadManager {
         }
         self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
-        self.db.delete_download(id).map_err(|e| e.to_string())
+        let result = self.db.delete_download(id).map_err(|e| e.to_string());
+        self.schedule(); // the slot is free now
+        result
     }
 
     /// Mark downloads interrupted by a previous run as paused so the UI can resume them.
@@ -161,5 +269,30 @@ impl DownloadManager {
             Ok(_) => {}
             Err(e) => tracing::warn!("Failed to recover interrupted downloads: {e}"),
         }
+    }
+}
+
+/// Requested connection count (or `max` when there is no preference) limited to `1..=max`
+/// and to the engine's hard cap.
+pub fn effective_connections(requested: Option<usize>, max: usize) -> usize {
+    let max = max.clamp(1, crate::segment_allocator::MAX_CONNECTIONS);
+    requested.unwrap_or(max).clamp(1, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connections_are_capped_by_the_setting() {
+        assert_eq!(effective_connections(None, 8), 8);
+        assert_eq!(effective_connections(Some(16), 8), 8);
+        assert_eq!(effective_connections(Some(4), 8), 4);
+        assert_eq!(effective_connections(Some(0), 8), 1);
+        assert_eq!(effective_connections(Some(99), 0), 1);
+        assert_eq!(
+            effective_connections(Some(999), 999),
+            crate::segment_allocator::MAX_CONNECTIONS
+        );
     }
 }

@@ -29,6 +29,7 @@ export interface DownloadItem {
 export interface AppSettings {
   maxConnections: number;
   globalSpeedLimit: number; // 0 = unlimited, in bytes/sec
+  maxSimultaneousDownloads?: number; // 1..16, default 3 (backend fills it in when absent); extra downloads wait as queued
   theme: "dark" | "light";
   saveDirectory: string;
 }

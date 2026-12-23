@@ -1,6 +1,7 @@
 // Bystro download task: probe the server, plan segments (or fall back to a single stream),
 // run workers, then verify, hash and move the finished file into place.
 
+use crate::rate_limit::RateLimiter;
 use crate::security::{sanitize_filename, unique_path};
 use crate::segment_allocator::{SegmentAllocator, SegmentRange};
 use crate::sqlite_db::Database;
@@ -33,6 +34,8 @@ pub struct DownloadTask {
     /// Browser context (cookies, referrer, user agent) for authenticated downloads.
     /// Held in memory only; never written to the database or the logs.
     pub request_context: RequestContext,
+    /// Global bandwidth limiter shared with every other download.
+    pub limiter: RateLimiter,
 }
 
 /// Request context forwarded by the browser extension so signed-URL and logged-in
@@ -375,6 +378,7 @@ impl DownloadTask {
                 output_path: part.clone(),
                 etag: probe.etag.clone(),
                 last_modified: probe.last_modified.clone(),
+                limiter: self.limiter.clone(),
             };
             let db = db.clone();
             let token = child.clone();

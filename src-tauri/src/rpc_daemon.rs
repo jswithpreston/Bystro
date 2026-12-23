@@ -7,7 +7,7 @@
 
 use crate::download_engine::RequestContext;
 use crate::download_manager::DownloadManager;
-use crate::security::{clamp_connections, sanitize_filename, validate_url};
+use crate::security::{sanitize_filename, validate_url};
 use crate::sqlite_db::{Database, NewDownload};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -297,7 +297,7 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
             total_size: 0, // the engine reads the real size from the server
             category: "web_intercept",
             priority: "high",
-            connections_count: clamp_connections(16),
+            connections_count: ctx.manager.connections_for(None),
         })
         .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
     ctx.db

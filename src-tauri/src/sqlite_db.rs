@@ -316,6 +316,19 @@ impl Database {
         rows.collect()
     }
 
+    /// Downloads waiting for a slot, in start order: high before normal before low,
+    /// then oldest first.
+    pub fn queued_downloads(&self) -> SqlResult<Vec<DbDownloadItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DOWNLOAD_COLS} FROM downloads WHERE status = 'queued'
+             ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,
+                      created_at ASC, rowid ASC"
+        ))?;
+        let rows = stmt.query_map([], row_to_download)?;
+        rows.collect()
+    }
+
     pub fn get_download(&self, id: &str) -> SqlResult<Option<DbDownloadItem>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(

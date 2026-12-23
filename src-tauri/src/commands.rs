@@ -2,7 +2,7 @@
 
 use crate::dto::{build_dtos, db_priority, AppSettings};
 use crate::meta::{self, Meta};
-use crate::security::{clamp_connections, name_from_url, sanitize_filename, validate_url};
+use crate::security::{name_from_url, sanitize_filename, validate_url};
 use crate::sqlite_db::NewDownload;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,9 @@ pub struct CreateDownloadReq {
     pub category: String,
     #[serde(default = "default_priority")]
     pub priority: String,
-    #[serde(default = "default_connections", alias = "connectionsCount")]
-    pub connections_count: usize,
+    /// Optional: defaults to, and is capped by, the `maxConnections` setting.
+    #[serde(default, alias = "connectionsCount")]
+    pub connections_count: Option<usize>,
 }
 
 fn default_category() -> String {
@@ -30,9 +31,6 @@ fn default_category() -> String {
 }
 fn default_priority() -> String {
     "medium".into()
-}
-fn default_connections() -> usize {
-    16
 }
 
 #[tauri::command]
@@ -68,7 +66,7 @@ pub async fn add_download(
                 &category
             },
             priority,
-            connections_count: clamp_connections(req.connections_count),
+            connections_count: state.manager.connections_for(req.connections_count),
         })
         .map_err(|e| e.to_string())?;
 
@@ -118,6 +116,7 @@ pub async fn save_settings(
         .db
         .save_app_settings(&settings)
         .map_err(|e| e.to_string())?;
+    state.manager.apply_settings(&settings);
     Ok(settings)
 }
 
@@ -150,4 +149,62 @@ pub async fn daemon_status(
     state: State<'_, AppState>,
 ) -> Result<crate::rpc_daemon::DaemonStatusSnapshot, String> {
     Ok(state.daemon.snapshot(18442))
+}
+
+/// Open a finished file with the OS default application.
+#[tauri::command]
+pub async fn open_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let path = state.manager.finished_file(&id)?;
+    open_with_os(&path)
+}
+
+/// Open the folder that contains a finished file.
+#[tauri::command]
+pub async fn reveal_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let path = state.manager.finished_file(&id)?;
+    let dir = path.parent().ok_or("the file has no parent folder")?;
+    open_with_os(dir)
+}
+
+/// Restart a failed download.
+#[tauri::command]
+pub async fn retry_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.manager.retry(&id)
+}
+
+/// The most recent log lines, newest first (`limit` is capped at 1000).
+#[tauri::command]
+pub async fn get_logs(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<String>, String> {
+    state
+        .db
+        .get_recent_logs(limit.unwrap_or(100).clamp(1, 1000))
+        .map_err(|e| e.to_string())
+}
+
+/// Launch the platform opener with the path as a single argument. No shell is involved, and
+/// callers only pass canonical absolute paths, so the path cannot be read as an option.
+fn open_with_os(path: &std::path::Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(program)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not run {program}: {e}"))?;
+    // Reap the child in the background so it does not linger as a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
