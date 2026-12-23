@@ -12,7 +12,6 @@ export default tseslint.config(
       "graphify-out/**",
       "node_modules/**",
       "coverage/**",
-      "server.ts", // legacy demo server, slated for removal (roadmap 0.1)
     ],
   },
   js.configs.recommended,

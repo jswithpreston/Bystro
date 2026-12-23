@@ -46,13 +46,13 @@ Phases 1–5 are the critical path. 6–9 can partly overlap with them.
 
 ## Phase 0 — Decisions and repo hygiene
 
-- [ ] **0.1 [BLOCKER] Pick one architecture.** The repo has two products: a web demo (`server.ts` + simulated downloads) and a Tauri app (Rust engine). Recommended: **Tauri app only**. The UI talks to Rust through `invoke` and events, and `server.ts` is deleted or reduced to a Gemini proxy (see 0.2).
+- [x] **0.1 [BLOCKER] Pick one architecture.** The repo has two products: a web demo (`server.ts` + simulated downloads) and a Tauri app (Rust engine). Recommended: **Tauri app only**. The UI talks to Rust through `invoke` and events, and `server.ts` is deleted or reduced to a Gemini proxy (see 0.2). _Done: `server.ts`, Express, tsx, dotenv and @google/genai were removed; the app is Tauri only._
 - [ ] **0.2 [HIGH] Decide where the Gemini call lives.** Today the API key is read by Express. In a Tauri app, either call Gemini from Rust (key stored in the OS keyring, never in the webview) or have the user supply their own key in Settings. Do not ship a key in the frontend.
 - [ ] **0.3 [HIGH] Pick one package manager.** README and CI use `pnpm`, `.gitignore` excludes `pnpm-lock.yaml`, and `package-lock.json` is committed. Choose one, commit its lockfile, and update README, CI, `PKGBUILD` and the packaging script.
-- [ ] **0.4 [MED] Delete committed backups:** `src-tauri/src/commands.rs.backup`, `src-tauri/src/sqlite_db.rs.backup`.
+- [x] **0.4 [MED] Delete committed backups:** `src-tauri/src/commands.rs.backup`, `src-tauri/src/sqlite_db.rs.backup`. _Done: No backup files are tracked._
 - [ ] **0.5 [LOW] Add to `.gitignore`:** `graphify-out/`, `downloads.json`, `bystro_data.db*` (the `-wal` and `-shm` files too), `downloads/`, `downloads_temp/`.
 - [ ] **0.6 [HIGH] Stop ignoring build-critical files.** `.gitignore` currently excludes `src-tauri/tauri.conf.json`, `src-tauri/build.rs`, `src-tauri/Cargo.lock` and `src-tauri/icons/`. Remove those lines and commit the files (`Cargo.lock` is required for a binary crate).
-- [ ] **0.7 [MED] Add a `LICENSE` file.** The README links to it and it doesn't exist.
+- [x] **0.7 [MED] Add a `LICENSE` file.** The README links to it and it doesn't exist. _Done: `LICENSE` (MIT) exists._
 - [ ] **0.8 [LOW] Fix project identity everywhere:** `package.json` name is `react-example` at `0.0.0`; `index.html` title is "My Google AI Studio App"; `metadata.json` is AI Studio config; `vite.config.ts` carries an AI Studio comment with garbled characters; the Gemini `User-Agent` is `aistudio-build`; `README` repo URL is `jswithpreston/Bystro` while the PKGBUILD and spec use `prestron/bystro`.
 - [ ] **0.9 [LOW] Single source of truth for the version.** `package.json` 0.0.0, Cargo 2.0.0, extension 2.0.0, CHANGELOG 2.1.0, packaging 2.0.0. Pick one number and script the bump.
 
@@ -61,9 +61,9 @@ Phases 1–5 are the critical path. 6–9 can partly overlap with them.
 ## Phase 1 — Make it build and run
 
 ### Tauri app
-- [ ] **1.1 [BLOCKER]** Create `src-tauri/tauri.conf.json` (identifier, window, `frontendDist`, `devUrl`, `beforeDevCommand`, `beforeBuildCommand`, CSP, bundle targets). `cargo check` currently stops here: `main.rs:50: unable to read Tauri config file`.
-- [ ] **1.2 [BLOCKER]** Create `src-tauri/build.rs` (`tauri_build::build()`).
-- [ ] **1.3 [BLOCKER]** Generate and commit app icons (`cargo tauri icon`).
+- [x] **1.1 [BLOCKER]** Create `src-tauri/tauri.conf.json` (identifier, window, `frontendDist`, `devUrl`, `beforeDevCommand`, `beforeBuildCommand`, CSP, bundle targets). `cargo check` currently stops here: `main.rs:50: unable to read Tauri config file`. _Done: `src-tauri/tauri.conf.json` exists and is tracked._
+- [x] **1.2 [BLOCKER]** Create `src-tauri/build.rs` (`tauri_build::build()`). _Done: `src-tauri/build.rs` exists and is tracked._
+- [x] **1.3 [BLOCKER]** Generate and commit app icons (`cargo tauri icon`). _Done: `src-tauri/icons/` is tracked._
 - [ ] **1.4 [BLOCKER]** Add `@tauri-apps/api` and `@tauri-apps/cli` to `package.json`, plus a `tauri` script (README tells users to run `pnpm tauri build`; no such script exists).
 - [ ] **1.5 [HIGH]** Add Tauri capabilities/permissions for the commands the frontend calls (Tauri 2 denies by default).
 - [ ] **1.6 [MED]** `src-tauri/Cargo.toml`: add the plugins you will need (`tauri-plugin-dialog`, `-fs`, `-notification`, `-single-instance`, `-deep-link`, `-clipboard-manager`). Remove unused crates: `md5`, `tokio-util`; trim `hyper` and `tokio` `full` features.
@@ -170,7 +170,7 @@ Phases 1–5 are the critical path. 6–9 can partly overlap with them.
 - [ ] **3.11 [HIGH] XSS in `AIOrganizer.tsx`.** Model output is turned into HTML with regex replacements and rendered through `dangerouslySetInnerHTML` without escaping. Download names come from remote `Content-Disposition` headers and are placed in the Gemini prompt, so a hostile server can inject markup. Replace with `react-markdown` (no raw HTML) or escape first and then apply formatting.
 - [ ] **3.12 [HIGH] SSRF filter in `server.ts` is bypassable** (if the Express route is kept): `new URL("http://[::1]").hostname` is `"[::1]"` with brackets, so the `::1` check never matches; `169.254.169.254` (cloud metadata), `0.0.0.0`, `100.64.0.0/10`, `fc00::/7` and IPv4-mapped IPv6 are not blocked; redirects are followed; DNS isn't resolved before checking. If the meta fetch moves to Rust, do it there with a custom resolver that checks the resolved IPs and `redirect::Policy::custom`.
 - [ ] **3.13 [HIGH]** Express listens on `0.0.0.0` with no authentication, and runs the Vite dev server with known RCE advisories. Bind to `127.0.0.1` (or remove the server).
-- [ ] **3.14 [HIGH]** `npm audit`: 12 vulnerabilities (2 critical, 6 high, 4 moderate). Vite ≤ 6.4.5 (dev-server RCE and file-read advisories), `ws`, `source-map-js`. Run `npm audit fix` / upgrade Vite, then re-audit. Add `cargo audit`.
+- [x] **3.14 [HIGH]** `npm audit`: 12 vulnerabilities (2 critical, 6 high, 4 moderate). Vite ≤ 6.4.5 (dev-server RCE and file-read advisories), `ws`, `source-map-js`. Run `npm audit fix` / upgrade Vite, then re-audit. Add `cargo audit`. _Done: `npm audit`: 0 vulnerabilities after dropping the server dependencies. `cargo audit`: the `libsqlite3-sys` advisory was fixed by upgrading `rusqlite` to 0.44; only chrono's unmaintained notice remains._
 - [ ] **3.15 [MED]** `/api/ai/organize` has no rate limit or auth, so anyone who can reach the port spends your Gemini key. Download names are interpolated into the system prompt (prompt injection). Delimit them and treat the output as untrusted.
 - [ ] **3.16 [MED]** `/api/settings` merges the raw request body into state. `connectionsCount` and `size` are unvalidated (a huge `connectionsCount` allocates a huge array; `size` of `0`, a negative number or `NaN` gives broken segments). Validate with a schema (`zod`).
 - [ ] **3.17 [MED]** Security headers are weak or misleading: CSP allows `'unsafe-inline' 'unsafe-eval'`; HSTS over plain HTTP is meaningless; `X-XSS-Protection` is deprecated. Set a strict CSP in `tauri.conf.json` instead.

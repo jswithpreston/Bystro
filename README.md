@@ -35,7 +35,7 @@ npm run tauri dev      # desktop app with hot reload
 ```
 
 `npm run dev` starts only the web UI in a browser tab, which cannot reach the Rust engine and
-says so. `npm run dev:demo` runs a legacy simulated backend and is not part of the product.
+says so.
 
 ### Production build
 
