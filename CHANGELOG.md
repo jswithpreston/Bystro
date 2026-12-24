@@ -23,6 +23,12 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
   on 429 and 503. A mid-stream failure resumes from the last good byte.
 - **File naming**: a download handed over without a name is named from the server's
   `Content-Disposition`, then from the final URL, always through the file-name sanitizer.
+- **Speed limit and queue**: a global speed limit shared by all downloads (applies to running
+  downloads), and a download queue with a simultaneous-downloads setting (default 3) that starts
+  waiting downloads by priority.
+- **Integrity check**: an expected SHA-256 (RPC `sha256`), a `Digest` header or `Content-MD5` is
+  verified; a mismatch fails the download and nothing is saved.
+- **Open, show in folder, retry** for downloads; a native folder picker for the save directory.
 - **Failure reporting**: a failed download is marked `failed` with an error message.
 - **SHA-256**: the finished file is hashed and the hash is stored. It is not compared with a
   server-provided checksum.

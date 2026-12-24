@@ -110,7 +110,6 @@ jobs:
     name: Full-app end-to-end (tauri-driver + WebDriver)
     runs-on: ubuntu-latest
     # Written but never run yet: stays non-blocking until it has passed once on CI.
-    continue-on-error: true
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
