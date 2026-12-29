@@ -1,4 +1,3 @@
-/* global chrome */
 // REAL Firefox (headless) + the shipped Firefox build of the extension + the real daemon.
 //   npm run build:extension && npm run test:e2e-firefox
 // Independent of Playwright (which cannot load Firefox add-ons): uses selenium-webdriver
