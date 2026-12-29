@@ -1,4 +1,6 @@
-// Real Chromium + the built extension + the real daemon and download engine.
+// INTERNAL harness: Playwright cannot load Firefox add-ons, so this runs the Chromium test
+// build of the extension (never released). The shipped Firefox build is tested by
+// e2e-firefox/. Real Chromium + the built extension + the real daemon and download engine.
 //   npm run build:extension && npm run test:e2e
 // Set BYSTRO_DEV_DAEMON to a prebuilt `bystro-dev-daemon` binary to skip `cargo run`.
 // Port 18442 must be free (the extension talks to that fixed port).
@@ -12,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const extPath = join(root, "extension", "dist", "chrome");
+const extPath = join(root, "extension", "dist", "chromium-test");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 let tmp, fixture, fixtureUrl, payload, daemon, daemonInfo, ctx, worker;

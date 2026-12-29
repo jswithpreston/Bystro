@@ -19,6 +19,14 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
   external `yt-dlp` for a direct media file and downloads that, named from the video title. Without
   yt-dlp the download fails with a clear message. HLS/DASH-only results are refused. The Add Download
   dialog shows the real name and size and a "Resolved with yt-dlp" note. Tested only against a fake yt-dlp.
+- **Firefox-only extension.** The extension ships for Firefox (free on addons.mozilla.org); the
+  Chrome package is dropped from CI and the release. `npm run build:extension` emits
+  `extension/dist/firefox` (needs Firefox 140+, declares `data_collection_permissions: none`) and
+  an internal `extension/dist/chromium-test` used only by the Playwright e2e. The release
+  attaches `bystro-extension-firefox-<version>.zip` and a `.xpi` copy.
+- **`npm run test:e2e-firefox`** and a CI job `e2e-firefox`: real headless Firefox with the built
+  add-on loaded, paired through the options page, against the real daemon.
+- `docs/EXTENSION_PUBLISHING.md`: AMO account, `web-ext lint`/`sign`, listing and privacy policy.
 - **Download engine** (Rust, Tokio, Reqwest): parallel HTTP range downloads with 1 to 32
   connections and a 1 MiB minimum segment size. The size, range support and ETag come from the
   server, not from the caller. Servers without range support fall back to a single stream.
@@ -39,7 +47,7 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 - **SHA-256**: the finished file is hashed and the hash is stored. It is not compared with a
   server-provided checksum.
 - **SQLite persistence**: embedded migrations (two so far), WAL mode, typed settings.
-- **Browser extension** (Manifest V3, Chrome and Firefox builds): hands browser downloads to
+- **Browser extension** (Manifest V3, Firefox only): hands browser downloads to
   Bystro, falls back to the browser if Bystro is unavailable, and shows daemon state on the
   toolbar badge. Needs a one-time pairing token. Optional cookie forwarding for logged-in
   downloads (kept in memory only).
@@ -78,4 +86,4 @@ Previous Python/GTK implementation. No longer maintained.
 - [ ] Move the Unreleased notes under the new version in this file
 - [ ] CI is green on the release commit
 - [ ] Tag it: `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and push the tag
-- [ ] Publish the Chrome and Firefox extension packages from `npm run build:extension`
+- [ ] Submit the Firefox extension package (`bystro-extension-firefox-<version>.zip` from the release) to addons.mozilla.org; see docs/EXTENSION_PUBLISHING.md

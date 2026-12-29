@@ -51,6 +51,7 @@ export default tseslint.config(
       "extension/**/*.mjs",
       "e2e/**/*.mjs",
       "e2e-app/**/*.mjs",
+      "e2e-firefox/**/*.mjs",
       "scripts/**/*.mjs",
       "*.js",
       "*.mjs",
@@ -60,7 +61,7 @@ export default tseslint.config(
   },
   {
     // functions passed to worker.evaluate() run inside the extension's service worker
-    files: ["e2e/**/*.mjs"],
+    files: ["e2e/**/*.mjs", "e2e-firefox/**/*.mjs"],
     languageOptions: { globals: { chrome: "readonly", refreshStatus: "readonly" } },
   }
 );

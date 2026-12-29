@@ -1,7 +1,9 @@
-// Builds one loadable folder per browser: extension/dist/chrome and extension/dist/firefox.
+// Builds the extension. Bystro ships for Firefox ONLY (free to publish on addons.mozilla.org).
 //   node extension/build.mjs
-// The two browsers need different manifests (service_worker vs. background scripts, and
-// Firefox needs an add-on id), so the same folder cannot be zipped for both.
+//   extension/dist/firefox        the product: zipped as bystro-extension-firefox-<v>.zip/.xpi
+//   extension/dist/chromium-test  INTERNAL test harness only. Playwright cannot load Firefox
+//                                 add-ons, so e2e/extension.spec.mjs runs this build in
+//                                 Chromium. It is never released or published.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const FILES = ["background.js", "lib.js", "popup.html", "popup.js", "options.html", "options.js"];
 const FIREFOX_ID = "bystro@prestron.org";
 
-export function chromeManifest(base) {
+export function chromiumTestManifest(base) {
   return structuredClone(base);
 }
 
@@ -22,10 +24,14 @@ export function firefoxManifest(base) {
   m.browser_specific_settings = {
     gecko: {
       id: FIREFOX_ID,
-      strict_min_version: "128.0",
+      strict_min_version: "140.0",
+      // 140 is the first Firefox that understands data_collection_permissions (AMO needs it).
       // Cookies and URLs go only to the Bystro app on this computer.
       data_collection_permissions: { required: ["none"] },
     },
+    // The downloads API is not available on Android, so this only silences the AMO linter
+    // about data_collection_permissions needing Android 142+.
+    gecko_android: { strict_min_version: "142.0" },
   };
   return m;
 }
@@ -43,9 +49,10 @@ function emit(name, manifest, outRoot) {
 
 export function build(outRoot = join(here, "dist")) {
   const base = JSON.parse(readFileSync(join(here, "manifest.json"), "utf8"));
+  // [firefox (shipped), chromium-test (internal e2e only)]
   return [
-    emit("chrome", chromeManifest(base), outRoot),
     emit("firefox", firefoxManifest(base), outRoot),
+    emit("chromium-test", chromiumTestManifest(base), outRoot),
   ];
 }
 
