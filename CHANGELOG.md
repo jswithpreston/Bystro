@@ -13,6 +13,12 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ### Added
 
+- **Web-page guard**: a link that answers with an HTML page (no `attachment` disposition, name
+  not ending in .html/.htm/.xhtml) is no longer saved as if it were the file.
+- **Video-page resolver** (`resolver.rs`): when the guard triggers, Bystro asks the optional
+  external `yt-dlp` for a direct media file and downloads that, named from the video title. Without
+  yt-dlp the download fails with a clear message. HLS/DASH-only results are refused. The Add Download
+  dialog shows the real name and size and a "Resolved with yt-dlp" note. Tested only against a fake yt-dlp.
 - **Download engine** (Rust, Tokio, Reqwest): parallel HTTP range downloads with 1 to 32
   connections and a 1 MiB minimum segment size. The size, range support and ETag come from the
   server, not from the caller. Servers without range support fall back to a single stream.

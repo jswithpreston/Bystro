@@ -19,6 +19,11 @@ Bystro is a local desktop app. The main trust boundaries are:
 
 ## Known limits
 
+- When a link is a web page, Bystro runs the optional external `yt-dlp` program as your user on the
+  URL you supplied. It is started without a shell, the URL is passed after `--`, it has a 60 second
+  timeout, and only the resulting http(s) URL, a sanitized file name and the User-Agent, Referer and
+  Cookie headers are used. yt-dlp itself fetches the page, so keep it updated.
+
 - Anything running as your user can read the pairing token file in the app data directory.
 - Downloads from private or loopback addresses are allowed, because downloading from a LAN
   server is a legitimate use. Bystro does not block them.

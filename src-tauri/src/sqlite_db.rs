@@ -177,6 +177,15 @@ impl Database {
         Ok(())
     }
 
+    /// Point a download at the direct media file found behind a web page.
+    pub fn set_resolved(&self, id: &str, url: &str, name: &str) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET url = ?1, name = ?2 WHERE id = ?3",
+            params![url, name, id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_failed(&self, id: &str, message: &str) -> SqlResult<()> {
         self.conn().execute(
             "UPDATE downloads SET status = 'failed', error = ?1 WHERE id = ?2",

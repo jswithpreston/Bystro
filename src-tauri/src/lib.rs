@@ -6,6 +6,7 @@ pub mod dto;
 pub mod meta;
 pub mod progress;
 pub mod rate_limit;
+pub mod resolver;
 pub mod rpc_daemon;
 pub mod security;
 pub mod segment_allocator;

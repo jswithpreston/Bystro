@@ -197,6 +197,11 @@ export function AddDownloadModal({
                   <CategoryIcon category={detectedMeta.category} /> {detectedMeta.category}
                 </span>
               </div>
+              {detectedMeta.viaResolver && (
+                <div className="col-span-2 text-[11px] font-mono text-emerald-400">
+                  Resolved with yt-dlp
+                </div>
+              )}
               <div>
                 <span className="block text-[10px] font-mono text-zinc-500 uppercase">
                   Range requests support

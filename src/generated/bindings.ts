@@ -25,7 +25,11 @@ export type Meta = { name: string,
 /**
  * 0 when the server does not report a size.
  */
-size: number, supportsRange: boolean, category: string, };
+size: number, supportsRange: boolean, category: string, 
+/**
+ * True when the link was a web page and yt-dlp found the real media file.
+ */
+viaResolver: boolean, };
 
 export type DaemonStatusSnapshot = { listening: boolean, port: number, bindError: string | null, 
 /**

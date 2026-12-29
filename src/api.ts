@@ -9,6 +9,7 @@ export interface LinkMeta {
   size: number;
   supportsRange: boolean;
   category: DownloadItem["category"];
+  viaResolver?: boolean;
 }
 
 export interface NewDownload {

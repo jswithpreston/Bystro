@@ -28,12 +28,24 @@
 | `tcp_worker.rs` | One segment: ranged GET, retries, positioned writes, progress persistence |
 | `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
 | `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
+| `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
 | `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
 | `sqlite_db.rs` | Persistence and embedded migrations |
 | `commands.rs`, `progress.rs`, `dto.rs`, `state.rs` | Tauri commands, progress events, UI-facing types, shared state |
 
 Frontend: `src/api.ts` is the only place that talks to Rust. `src/App.tsx` holds the UI and
 `src/components/` the panels.
+
+## Web pages and the resolver
+
+After the probe, `download_engine.rs` checks whether the response is a web page: `text/html` or
+XHTML, no `Content-Disposition: attachment`, and a file name not ending in .html/.htm/.xhtml. A page
+is never saved. `resolver.rs` then runs `yt-dlp -J` (no shell, URL after `--`, 60 s timeout, killed
+on drop; binary from `BYSTRO_YTDLP`, then `PATH`, then `~/.local/bin`). On success the row is
+updated (`Database::set_resolved`: url and name), the resolver's User-Agent / Referer / Cookie are
+merged into the request context, the direct URL is probed again and the download continues as usual.
+On failure the row becomes `failed` with a human message. `meta::fetch_meta` runs the same logic for
+the Add Download dialog and sets `viaResolver`. HLS/DASH results are rejected.
 
 ## Data flow of a browser download
 

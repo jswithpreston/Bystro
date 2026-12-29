@@ -1,6 +1,7 @@
 // Link metadata detection for the "Add download" dialog.
 
-use crate::download_engine::{build_client, probe};
+use crate::download_engine::{build_client, build_client_with, probe};
+use crate::resolver;
 use crate::security::{name_from_url, sanitize_filename, validate_url};
 use serde::Serialize;
 use std::time::Duration;
@@ -15,6 +16,8 @@ pub struct Meta {
     pub size: u64,
     pub supports_range: bool,
     pub category: String,
+    /// True when the link was a web page and yt-dlp found the real media file.
+    pub via_resolver: bool,
 }
 
 fn percent_decode(s: &str) -> String {
@@ -101,18 +104,52 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
         .map_err(|_| "Timed out contacting the server".to_string())?
         .map_err(|e| format!("{e:#}"))?;
 
+    let page_url = reqwest::Url::parse(&p.final_url).unwrap_or_else(|_| url.clone());
     let name = p
         .content_disposition
         .as_deref()
         .and_then(parse_content_disposition)
         .map(|n| sanitize_filename(&n))
-        .unwrap_or_else(|| name_from_url(&reqwest::Url::parse(&p.final_url).unwrap_or(url)));
+        .unwrap_or_else(|| name_from_url(&page_url));
+
+    if resolver::is_web_page(
+        p.content_type.as_deref(),
+        p.content_disposition.as_deref(),
+        &name,
+    ) {
+        // A web page: never present it as a file. Ask yt-dlp for the real media.
+        let r = resolver::resolve(url.as_str())
+            .await
+            .map_err(|e| e.user_message())?;
+        let client = build_client_with(r.headers.headers()).map_err(|e| e.to_string())?;
+        let rp = tokio::time::timeout(Duration::from_secs(15), probe(&client, &r.url))
+            .await
+            .map_err(|_| "Timed out contacting the media server".to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+        if resolver::is_web_page(
+            rp.content_type.as_deref(),
+            rp.content_disposition.as_deref(),
+            &r.name,
+        ) {
+            return Err("yt-dlp returned another web page instead of a media file".into());
+        }
+        let category = categorize(&r.name, rp.content_type.as_deref().unwrap_or("")).to_string();
+        return Ok(Meta {
+            size: rp.size.or(r.size).unwrap_or(0),
+            supports_range: rp.accept_ranges && rp.size.is_some(),
+            category,
+            name: r.name,
+            via_resolver: true,
+        });
+    }
+
     let category = categorize(&name, p.content_type.as_deref().unwrap_or("")).to_string();
     Ok(Meta {
         name,
         size: p.size.unwrap_or(0),
         supports_range: p.accept_ranges && p.size.is_some(),
         category,
+        via_resolver: false,
     })
 }
 

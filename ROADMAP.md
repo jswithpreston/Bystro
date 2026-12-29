@@ -288,6 +288,13 @@ These look real in the UI but are not.
 
 ---
 
+## Phase 10 — Post-v1 additions
+
+- [x] **10.1 [HIGH]** HTML guard: a URL that answers with `text/html` (or XHTML), without `Content-Disposition: attachment` and without a .html/.htm/.xhtml name, is a web page and is no longer saved as the file. _Done: implemented in `download_engine.rs` and `resolver.rs::is_web_page`, with unit and engine scenario tests (`tests/resolver_scenarios.rs`)._
+- [x] **10.2 [MED]** yt-dlp resolver: find the direct media file behind a video page and download it, in the engine and in the Add Download lookup. _Done: `resolver.rs`, `Database::set_resolved`, `fetch_meta` with `viaResolver`. Tested only against a fake yt-dlp script; never run against the real yt-dlp or real TikTok. HLS/DASH-only sites are refused._
+
+---
+
 ## Suggested order of attack
 
 1. **Phase 0.1–0.3, 0.6** — settle the architecture and lockfiles first; everything else depends on them.

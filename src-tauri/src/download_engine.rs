@@ -1,7 +1,9 @@
 // Bystro download task: probe the server, plan segments (or fall back to a single stream),
 // run workers, then verify, hash and move the finished file into place.
 
+use self::probe as probe_fn;
 use crate::rate_limit::RateLimiter;
+use crate::resolver;
 use crate::security::{sanitize_filename, unique_path};
 use crate::segment_allocator::{SegmentAllocator, SegmentRange};
 use crate::sqlite_db::Database;
@@ -61,6 +63,19 @@ impl std::fmt::Debug for RequestContext {
 
 impl RequestContext {
     const MAX_VALUE_BYTES: usize = 8 * 1024;
+
+    /// Overlay values from `other` (the resolver's headers win).
+    pub fn merge(&mut self, other: &RequestContext) {
+        if other.cookie.is_some() {
+            self.cookie = other.cookie.clone();
+        }
+        if other.referer.is_some() {
+            self.referer = other.referer.clone();
+        }
+        if other.user_agent.is_some() {
+            self.user_agent = other.user_agent.clone();
+        }
+    }
 
     pub fn is_empty(&self) -> bool {
         self.cookie.is_none() && self.referer.is_none() && self.user_agent.is_none()
@@ -439,6 +454,21 @@ pub async fn move_file(from: &Path, to: &Path) -> Result<()> {
 }
 
 impl DownloadTask {
+    fn looks_like_page(&self, probe: &Probe, requested_url: &str) -> bool {
+        let name = match reqwest::Url::parse(&probe.final_url) {
+            Ok(_) => name_from_probe(probe),
+            Err(_) => name_from_probe(&Probe {
+                final_url: requested_url.to_string(),
+                ..Probe::default()
+            }),
+        };
+        resolver::is_web_page(
+            probe.content_type.as_deref(),
+            probe.content_disposition.as_deref(),
+            &name,
+        )
+    }
+
     pub fn part_path(&self) -> PathBuf {
         self.temp_dir.join(format!("{}.part", self.id))
     }
@@ -450,11 +480,48 @@ impl DownloadTask {
         tokio::fs::create_dir_all(&self.temp_dir).await?;
         let part = self.part_path();
 
-        let client = Arc::new(build_client_with(self.request_context.headers())?);
-        let probe = tokio::select! {
+        let mut client = Arc::new(build_client_with(self.request_context.headers())?);
+        let mut probe = tokio::select! {
             _ = cancel.cancelled() => return Ok(Outcome::Paused),
-            p = probe(&client, &row.url) => p?,
+            p = probe_fn(&client, &row.url) => p?,
         };
+
+        // A web page is not a file. Try to find the real media behind it, or fail clearly.
+        if self.looks_like_page(&probe, &row.url) {
+            let resolved = tokio::select! {
+                _ = cancel.cancelled() => return Ok(Outcome::Paused),
+                r = resolver::resolve(&row.url) => r,
+            };
+            let msg = match resolved {
+                Ok(r) => {
+                    let mut ctx = self.request_context.clone();
+                    ctx.merge(&r.headers);
+                    client = Arc::new(build_client_with(ctx.headers())?);
+                    db.set_resolved(&self.id, &r.url, &r.name)?;
+                    db.log(&format!(
+                        "Download [{}] resolved to a media file: {}",
+                        self.id, r.name
+                    ))
+                    .ok();
+                    row.url = r.url;
+                    row.name = r.name;
+                    probe = tokio::select! {
+                        _ = cancel.cancelled() => return Ok(Outcome::Paused),
+                        p = probe_fn(&client, &row.url) => p?,
+                    };
+                    self.looks_like_page(&probe, &row.url).then(|| {
+                        "yt-dlp returned another web page instead of a media file".to_string()
+                    })
+                }
+                Err(e) => Some(e.user_message()),
+            };
+            if let Some(msg) = msg {
+                db.set_failed(&self.id, &msg)?;
+                db.log(&format!("Download [{}] failed: {msg}", self.id))
+                    .ok();
+                return Err(anyhow!(msg));
+            }
+        }
         tracing::info!(
             "[{}] size={:?} ranges={} etag={:?}",
             self.id,

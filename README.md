@@ -104,6 +104,27 @@ Extension source: `./extension/` (Manifest V3)
 
 ---
 
+## Videos from sites like TikTok
+
+A page address (for example a TikTok or YouTube link) is a web page, not a video file.
+Bystro never saves a web page as a download. If a link answers with HTML, Bystro asks
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), if it is installed, to find the real video file behind the
+page, then downloads that file with the usual parallel engine.
+
+- **yt-dlp is optional and separate.** Install it yourself: `sudo dnf install yt-dlp` or `pipx install yt-dlp`
+  (Bystro also looks in `~/.local/bin`). Without it, such a link fails with a message that says so.
+- **What works:** sites where yt-dlp can return one direct file over http(s) with audio and video together.
+  The Add Download dialog shows the real name and size and the note "Resolved with yt-dlp".
+- **What does not work yet:** sites that only offer streaming formats (HLS/DASH). Bystro reports
+  "this site only offers streaming (HLS/DASH) formats, which Bystro cannot download yet".
+- **Resume:** the media address is saved, but the headers yt-dlp supplied are kept in memory only, so a
+  resume after restarting Bystro may be refused by the site; retry the download to resolve it again.
+- **Status:** tested only against a fake yt-dlp, never against real TikTok or YouTube.
+- **Legal:** only download content you have the right to download. You are responsible for following
+  the terms of the site and the law where you live.
+
+---
+
 ## 🏗️ Project Structure
 
 ```
