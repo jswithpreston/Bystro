@@ -29,5 +29,8 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: "127.0.0.1",
+    // Never watch Rust build output or agent worktrees: they hold hundreds of thousands of files
+    // and exhaust the OS file-watcher limit (ENOSPC), which kills `tauri dev`.
+    watch: { ignored: ["**/src-tauri/**", "**/.claude/**", "**/target/**"] },
   },
 });
