@@ -44,6 +44,8 @@ export const getRpcToken = () => invoke<string>("get_rpc_token");
 export const getState = () => invoke<DBState>("get_state");
 export const fetchMeta = (url: string) => invoke<LinkMeta>("fetch_meta", { url });
 export const addDownload = (req: NewDownload) => invoke<string>("add_download", { req });
+/** Add a local .torrent file (an absolute path chosen in the file dialog). */
+export const addTorrentFile = (path: string) => invoke<string>("add_torrent_file", { path });
 export const pauseDownload = (id: string) => invoke<void>("pause_download", { id });
 export const resumeDownload = (id: string) => invoke<void>("resume_download", { id });
 export const deleteDownload = (id: string) => invoke<void>("delete_download", { id });

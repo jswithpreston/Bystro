@@ -14,6 +14,7 @@ Bystro is a local desktop app. The main trust boundaries are:
 |----------|-----------------|----------|
 | Browser to daemon (`127.0.0.1:18442`) | Any web page can send requests to localhost; DNS rebinding can make a hostile site look like `localhost` | Bearer token (constant-time compare, stored `0600`), `Host` must be `127.0.0.1` or `localhost` with the right port, `Origin` must be a browser-extension origin, `Content-Type: application/json`, 64 KiB body limit, 64 connection cap, 10 s header timeout |
 | Remote server to engine | File names, headers, redirects, range responses | File names reduced to one safe path component, saved only inside the save directory, existing files never overwritten, `Content-Range` checked, only `http` and `https` URLs |
+| Torrent metadata and peers | File names in a `.torrent` or magnet metadata, `.torrent` URLs, peers | Every path component checked (`..`, separators, NUL, empty are refused) before anything is written; downloads go to a staging folder inside the save directory; `.torrent` limited to 10 MB, http/https only; open/reveal restricted to the save directory; no seeding after completion |
 | Extension to daemon | URLs, cookies, referrer | Cookies are off by default, need an optional all-sites permission, are held in memory only and never logged or stored |
 | Model output to UI | AI Organizer text (feature currently disabled) | Escaped before display, never executed |
 
@@ -33,6 +34,9 @@ Bystro is a local desktop app. The main trust boundaries are:
   site or Mega share can still make these tools fetch and parse hostile data, so keep them updated.
 - **File-sharing resolvers** only follow a confirmation form or download button whose target stays on the
   site's own domains, cap page size, and use timeouts. Cookies set by the site are held in memory only.
+- Torrent traffic goes directly to peers, so they see your IP address. While a torrent downloads it
+  also uploads pieces to peers (normal BitTorrent); it stops when the torrent finishes or is paused.
+  Bystro has no VPN or proxy option for torrents yet.
 - Anything running as your user can read the pairing token file in the app data directory.
 - Downloads from private or loopback addresses are allowed, because downloading from a LAN
   server is a legitimate use. Bystro does not block them.

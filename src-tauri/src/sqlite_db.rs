@@ -384,6 +384,15 @@ impl Database {
         tx.commit()
     }
 
+    /// Record how many bytes a backend without segments (torrent, FTP, ...) has fetched.
+    pub fn update_progress(&self, id: &str, downloaded: u64) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET downloaded_bytes = ?1 WHERE id = ?2 AND downloaded_bytes != ?1",
+            params![downloaded, id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_all_downloads(&self) -> SqlResult<Vec<DbDownloadItem>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(

@@ -2,6 +2,7 @@ import { Sliders } from "lucide-react";
 import { isQueued } from "../api";
 import type { DownloadItem } from "../types";
 import { SegmentVisualizer } from "./SegmentVisualizer";
+import { KindBadge } from "./KindBadge";
 
 export function DownloadDetails({
   item,
@@ -32,8 +33,11 @@ export function DownloadDetails({
           <div className="p-4 bg-zinc-900/40 rounded-lg border border-zinc-850 text-xs space-y-2">
             <div className="flex justify-between">
               <span className="text-zinc-500">Filename:</span>
-              <span className="text-zinc-200 font-sans truncate max-w-[240px]" title={item.name}>
-                {item.name}
+              <span className="flex items-center gap-2 min-w-0">
+                <KindBadge kind={item.kind} />
+                <span className="text-zinc-200 font-sans truncate max-w-[240px]" title={item.name}>
+                  {item.name}
+                </span>
               </span>
             </div>
             <div className="flex justify-between">

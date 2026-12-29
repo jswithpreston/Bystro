@@ -32,6 +32,7 @@
 | `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
 | `delegated.rs` | External backend: runs `yt-dlp` (streaming videos) or `megatools dl` (Mega) as the downloader, parses progress, pause = terminate, resume = rerun |
 | `sites.rs` | File-sharing link resolvers (Google Drive, Dropbox, OneDrive, MediaFire) that yield a direct file URL for the range engine |
+| `torrent.rs` | Torrent and magnet downloads on one librqbit `Session` (no session persistence; the database is the source of truth). Metadata is validated before any write, data goes to `<save dir>/.bystro-torrent-<id>` and is moved into place on completion; the torrent is removed from the session at completion (no seeding) |
 | `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
 | `sqlite_db.rs` | Persistence and embedded migrations |
 | `commands.rs`, `progress.rs`, `dto.rs`, `state.rs` | Tauri commands, progress events, UI-facing types, shared state |

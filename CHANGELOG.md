@@ -33,6 +33,14 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
   the link are used for the connection only: they are removed from the stored URL and kept in memory, so
   a restarted app asks for them again. Tested against a real local server (libunftp), no internet;
   FTPS tested with a self-signed certificate. Never run against a public FTP server.
+- **Torrents and magnet links** (`torrent.rs`, librqbit): magnet links, `.torrent` URLs and local
+  `.torrent` files (new `add_torrent_file` command and an "Open .torrent file" button). Metadata phase
+  with a 3 minute limit, progress and global speed limit, pause/resume/delete, multi-file torrents as a
+  folder, no seeding after completion. File names from torrent metadata are validated. Launch arguments
+  (`magnet:` link or `.torrent` path) are added, also to an already running instance
+  (`tauri-plugin-single-instance`). The `.desktop` file declares the magnet and torrent handlers.
+  Download rows show a kind badge. Tested with local seeds only; real swarms, DHT and trackers untested.
+
 - **Web-page guard**: a link that answers with an HTML page (no `attachment` disposition, name
   not ending in .html/.htm/.xhtml) is no longer saved as if it were the file.
 - **Video-page resolver** (`resolver.rs`): when the guard triggers, Bystro asks the optional
