@@ -84,9 +84,33 @@ describe("Add Download flow", () => {
       "https://bad.example/x"
     );
 
-    expect(await screen.findByText(/could not reach the server/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/could not look up this link: could not reach the server/i)
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /start download/i })).toBeDisabled();
     expect(api.addDownload).not.toHaveBeenCalled();
+  });
+
+  it("lets the user add a link whose lookup failed, only by an explicit click", async () => {
+    vi.mocked(api.fetchMeta).mockRejectedValue("server returned HTTP 500 Internal Server Error");
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /add new download/i }));
+    await user.type(
+      await screen.findByPlaceholderText("https://example.com/file.zip"),
+      "https://flaky.example/file.zip"
+    );
+
+    expect(
+      await screen.findByText(/could not look up this link: server returned HTTP 500/i)
+    ).toBeInTheDocument();
+    expect(api.addDownload).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: /add anyway/i }));
+    expect(api.addDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ url: "https://flaky.example/file.zip", name: "", size: 0 })
+    );
   });
 });
 

@@ -17,6 +17,8 @@ interface AddDownloadModalProps {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const LINK_PATTERN = /^(https?:\/\/|ftps?:\/\/|magnet:)/i;
+
 export function AddDownloadModal({
   defaultConnections,
   onClose,
@@ -26,12 +28,16 @@ export function AddDownloadModal({
   const [inputUrl, setInputUrl] = useState("");
   const [detectedMeta, setDetectedMeta] = useState<api.LinkMeta | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
+  // why the lookup failed, shown in the dialog (a toast alone disappears before it is read)
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const [connectionsCount, setConnectionsCount] = useState(defaultConnections);
   const [priority, setPriority] = useState<DownloadItem["priority"]>("medium");
   const dialogRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   // keeps a slow lookup for an old URL from overwriting the result for the current one
   const lookupSeq = useRef(0);
+  // wait until the user stops typing before asking the server (one lookup per link, not per key)
+  const lookupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // latest onClose without re-running the focus effect (which would steal focus while typing)
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -73,28 +79,49 @@ export function AddDownloadModal({
     };
   }, []);
 
-  // Trigger metadata detection when the user pastes a URL
-  const handleUrlChange = async (url: string) => {
+  // Trigger metadata detection shortly after the user pastes or stops typing a URL
+  const handleUrlChange = (url: string) => {
     setInputUrl(url);
     const seq = ++lookupSeq.current;
-    if (!/^(https?:\/\/|ftps?:\/\/|magnet:)/i.test(url.trim())) {
-      setDetectedMeta(null);
+    clearTimeout(lookupTimer.current);
+    setDetectedMeta(null);
+    setLookupError(null);
+    if (!LINK_PATTERN.test(url.trim())) {
       setIsDetecting(false);
       return;
     }
     setIsDetecting(true);
-    setDetectedMeta(null);
-    try {
-      const meta = await api.fetchMeta(url);
-      if (seq === lookupSeq.current) setDetectedMeta(meta);
-    } catch (err) {
-      // never invent metadata: a failed lookup must not become a real download
-      if (seq === lookupSeq.current) {
-        setDetectedMeta(null);
-        onError(err);
+    lookupTimer.current = setTimeout(async () => {
+      try {
+        const meta = await api.fetchMeta(url);
+        if (seq === lookupSeq.current) setDetectedMeta(meta);
+      } catch (err) {
+        // never invent metadata: a failed lookup must not silently become a real download
+        if (seq === lookupSeq.current) {
+          setDetectedMeta(null);
+          setLookupError(api.errorMessage(err));
+          onError(err);
+        }
+      } finally {
+        if (seq === lookupSeq.current) setIsDetecting(false);
       }
-    } finally {
-      if (seq === lookupSeq.current) setIsDetecting(false);
+    }, 400);
+  };
+
+  // The user explicitly adds a link whose lookup failed: the engine names and sizes it itself.
+  const handleAddAnyway = async () => {
+    try {
+      const id = await api.addDownload({
+        url: inputUrl.trim(),
+        name: "",
+        size: 0,
+        category: "other",
+        priority,
+        connectionsCount,
+      });
+      onCreated(id);
+    } catch (err) {
+      onError(err);
     }
   };
 
@@ -177,6 +204,22 @@ export function AddDownloadModal({
             >
               <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" aria-hidden="true" />
               Asking the server for size and range support...
+            </div>
+          )}
+
+          {lookupError && (
+            <div
+              role="alert"
+              className="p-3 bg-red-950/40 border border-red-900 rounded font-mono text-xs text-red-300 space-y-2"
+            >
+              <p>Could not look up this link: {lookupError}</p>
+              <button
+                type="button"
+                onClick={handleAddAnyway}
+                className="px-2 py-1 border border-red-800 rounded hover:bg-red-900/40 cursor-pointer"
+              >
+                Add anyway
+              </button>
             </div>
           )}
 
