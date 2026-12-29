@@ -21,6 +21,25 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 
 ---
 
+## Verification status of download types
+
+Green tests and CI show the code works as designed. They are not proof that it works on the real
+services. Treat the rows marked "stand-in" as "designed for" until you have seen a real link work.
+
+| Download type | Tested against | Real service verified? |
+| --- | --- | --- |
+| Plain http(s) files (parallel, resume, limits) | local test servers, CI full-app e2e | local only |
+| Firefox extension hand-off | real headless Firefox + real daemon | yes (local) |
+| Video pages (TikTok etc.) | real yt-dlp on a local stream, one captured real yt-dlp sample | **no**: not run on TikTok or YouTube |
+| Streaming (HLS/DASH) | real yt-dlp + ffmpeg on a local stream | **no** |
+| Google Drive, Dropbox, OneDrive, MediaFire | hand-written approximations of their pages | **no**: sites change often |
+| Mega | scripted stand-in for megatools | **no** |
+| FTP / FTPS | one local libunftp server | **no**: real servers differ |
+| Torrents and magnet links | a seeder on 127.0.0.1, DHT off | **no**: no real swarm, tracker, NAT |
+
+To confirm on your machine, try one real link of each kind: a Drive file, a Linux ISO magnet link, a
+TikTok video, a public FTP file.
+
 ## 🚀 Quick Start
 
 ### Prerequisites

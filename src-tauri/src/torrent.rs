@@ -479,7 +479,7 @@ pub async fn run(
         tokio::select! {
             _ = cancel.cancelled() => {
                 let stats = handle.stats();
-                db.update_progress(id, stats.progress_bytes).ok();
+                db.update_progress(id, stats.progress_bytes, 0).ok();
                 // Pause: forget the torrent, keep the partial data for the next resume.
                 engine.forget(id).await;
                 return Ok(Outcome::Paused);
@@ -500,7 +500,7 @@ pub async fn run(
             engine.forget(id).await;
             bail!("the torrent engine reported an error: {msg}");
         }
-        db.update_progress(id, stats.progress_bytes).ok();
+        db.update_progress(id, stats.progress_bytes, 0).ok();
         if stats.finished {
             break;
         }
