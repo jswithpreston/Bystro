@@ -310,7 +310,7 @@ fn can_resume(
 }
 
 /// Hash the file once: SHA-256 always, MD5 only when the server advertised one.
-async fn hash_file(path: &Path, want_md5: bool) -> Result<(String, Option<String>)> {
+pub(crate) async fn hash_file(path: &Path, want_md5: bool) -> Result<(String, Option<String>)> {
     let mut file = tokio::fs::File::open(path)
         .await
         .context("open for checksum")?;
@@ -355,7 +355,7 @@ fn check_hash(
     }
 }
 
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut v = n as f64;
     let mut i = 0;

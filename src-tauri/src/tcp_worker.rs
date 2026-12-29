@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-const MAX_RETRIES: u32 = 5;
+pub(crate) const MAX_RETRIES: u32 = 5;
 const FLUSH_BYTES: u64 = 512 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -79,7 +79,7 @@ pub fn parse_content_range(v: &str) -> Option<(u64, u64)> {
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
-fn backoff(failures: u32) -> Duration {
+pub(crate) fn backoff(failures: u32) -> Duration {
     let base = 500u64
         .saturating_mul(1 << failures.saturating_sub(1).min(6))
         .min(30_000);

@@ -28,6 +28,7 @@
 | `tcp_worker.rs` | One segment: ranged GET, retries, positioned writes, progress persistence |
 | `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
 | `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
+| `ftp.rs` | FTP/FTPS backend: parse and validate the link, connect (passive, binary, optional `AUTH TLS`), `SIZE`/`MDTM`, `REST` resume into the `.part` file, retries, limiter, hash, move; in-memory credentials |
 | `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
 | `delegated.rs` | External backend: runs `yt-dlp` (streaming videos) or `megatools dl` (Mega) as the downloader, parses progress, pause = terminate, resume = rerun |
 | `sites.rs` | File-sharing link resolvers (Google Drive, Dropbox, OneDrive, MediaFire) that yield a direct file URL for the range engine |
@@ -66,6 +67,18 @@ and returns `Paused` with the partial files kept. On success the produced file o
 save directory with a unique, sanitized name and the row is completed (SHA-256 for single files).
 `security::validate_source` routes Mega hosts to `Kind::External` and refuses them when megatools is missing.
 Test knobs: `BYSTRO_YTDLP`, `BYSTRO_MEGATOOLS`, `BYSTRO_SITES_TEST_HOSTS` (makes a local server play a site).
+## FTP
+
+`validate_source` classifies `ftp://` and `ftps://` links as `Kind::Ftp`; `download_manager` calls
+`ftp::run`. The entry points (`add_download`, the daemon's `catch_download`) call
+`ftp::split_credentials` first, so the stored URL has no userinfo and the login sits in a process-wide
+in-memory map keyed by download id (dropped by `forget_context`). `run` loops over `attempt`: connect,
+`SIZE` (a 550 plus a successful `CWD` means the link is a folder, which is refused), `MDTM`, then `REST`
+from the `.part` file only if size and `MDTM` (kept in the `etag` column) match what the earlier
+attempt saw. Progress goes through one segment row so the UI events are unchanged. Transient errors
+(connection, 4xx) retry with the HTTP engine's backoff; 5xx replies, folders and bad paths are fatal.
+Without `SIZE` the transfer still works but shows no percentage. Path components are percent-decoded and
+rejected if they hold `..`, `/`, NUL, CR or LF.
 
 ## Data flow of a browser download
 

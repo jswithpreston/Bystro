@@ -115,6 +115,17 @@ pub fn name_for_source(source: &Source) -> String {
 
 pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
     let source = validate_source(raw_url)?;
+    if source.kind == crate::kind::Kind::Ftp {
+        let (name, size) = crate::ftp::fetch_meta(raw_url.trim()).await?;
+        let category = categorize(&name, "");
+        return Ok(Meta {
+            name,
+            size,
+            supports_range: true,
+            category: category.to_string(),
+            via_resolver: false,
+        });
+    }
     if source.kind != crate::kind::Kind::Http {
         // No HEAD probe for these; the backend learns the real size when it starts.
         return Ok(Meta {

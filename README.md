@@ -172,6 +172,16 @@ program was only checked on a malformed link); real Mega downloads were never ru
 an issue with the error text.
 
 ---
+## FTP links
+
+Paste an `ftp://` or `ftps://` link to a single file; the Add Download dialog shows its name and size.
+Resume, the speed limit and pause work like other downloads.
+
+- A user name and password in the link (`ftp://user:pass@host/file`) are used for the connection only.
+  They are not saved: after restarting Bystro an FTP download that needs a password has to be added again.
+- `ftp://` is not encrypted. Use `ftps://` (explicit TLS, valid certificate required) when the server has it.
+- Not supported: folders or recursive downloads, implicit FTPS (port 990), active mode, SFTP.
+- Tested against a local test server only, not against public FTP servers.
 
 ## 🏗️ Project Structure
 

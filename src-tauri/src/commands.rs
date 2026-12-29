@@ -38,7 +38,10 @@ pub async fn add_download(
     state: State<'_, AppState>,
     req: CreateDownloadReq,
 ) -> Result<String, String> {
-    let source = validate_source(&req.url)?;
+    let mut source = validate_source(&req.url)?;
+    // FTP logins stay in memory: the stored URL never carries them.
+    let (clean_url, ftp_creds) = crate::ftp::split_credentials(&source.url);
+    source.url = clean_url;
     let name = if req.name.trim().is_empty() {
         crate::meta::name_for_source(&source)
     } else {
@@ -73,6 +76,9 @@ pub async fn add_download(
         .db
         .set_kind(&id, source.kind)
         .map_err(|e| e.to_string())?;
+    if let Some(c) = ftp_creds {
+        crate::ftp::register_credentials(&id, c);
+    }
 
     if let Err(e) = state.manager.start(&id) {
         // Do not leave an orphaned row behind if the task could not be started.
