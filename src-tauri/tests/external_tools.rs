@@ -304,7 +304,13 @@ async fn real_megatools_rejects_a_malformed_link_without_hanging() {
         .unwrap();
     assert_eq!(row.status, "failed");
     let msg = row.error.unwrap();
-    assert!(msg.starts_with("megatools failed"), "{msg}");
+    // Depending on the megatools version a bad link either exits non-zero or exits cleanly with
+    // nothing downloaded. Both must end as a failed row with a megatools-specific message.
+    assert!(
+        msg.starts_with("megatools failed")
+            || msg.starts_with("megatools finished but produced no file"),
+        "{msg}"
+    );
     assert!(
         !env.dir.join("dl").exists()
             || std::fs::read_dir(env.dir.join("dl"))
