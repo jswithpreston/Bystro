@@ -48,7 +48,7 @@ libunftp = "0.27"
 unftp-sbe-fs = "0.4"
 unftp-core = "0.1"
 async-trait = "0.1"
-rcgen = "0.13"
+rcgen = "0.14"
 
 [[bin]]
 name = "bystro-dev-daemon"
