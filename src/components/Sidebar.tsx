@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
+import bystroMark from "../assets/bystro-mark.svg";
 import {
-  Download,
   Plus,
   Cpu,
   Activity,
@@ -66,9 +66,7 @@ export function Sidebar({
       <div>
         <div className="p-5 border-b border-zinc-900 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shadow-lg">
-              <Download className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
+            <img src={bystroMark} alt="" className="w-8 h-8 shrink-0" aria-hidden="true" />
             <div>
               <span className="font-sans font-bold text-zinc-100 tracking-tight block text-sm">
                 Bystro

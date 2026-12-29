@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="bystro-logo/logo/horizontal-color.svg" alt="Bystro" width="360">
+</p>
+
 # Bystro Parallel Download Accelerator
 
 > **High-Performance Multi-Threaded Download Manager** — Built with Rust (Tokio) + React + Tauri 2.0
