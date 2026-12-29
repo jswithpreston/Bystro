@@ -18,3 +18,4 @@ downloads_temp/
 test-results/
 playwright-report/
 .claude/
+packaging/flatpak/ci-manifest.yml

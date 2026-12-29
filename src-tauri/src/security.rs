@@ -276,6 +276,18 @@ mod property_tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn reserved_device_names_get_an_underscore_even_after_traversal() {
+        for (input, want) in [
+            ("con", "_con"),
+            ("../con", "_con"),
+            ("..\\..\\nul", "_nul"),
+            ("/aux", "_aux"),
+        ] {
+            assert_eq!(sanitize_filename(input), want, "{input}");
+        }
+    }
+
     proptest! {
         /// Whatever a remote server or page sends, the result is one safe path component.
         #[test]
@@ -294,7 +306,10 @@ mod property_tests {
         #[test]
         fn traversal_attempts_never_escape(prefix in "(\\.\\./|\\.\\.\\\\|/|\\\\){0,6}", leaf in "[a-z]{1,8}") {
             let name = sanitize_filename(&format!("{prefix}{leaf}"));
-            prop_assert_eq!(name, leaf);
+            // The traversal prefix is always stripped. A leaf that is a reserved Windows device
+            // name (con, nul, aux, prn) is deliberately given a leading underscore.
+            prop_assert!(name == leaf || name == format!("_{leaf}"), "{name:?} from {leaf:?}");
+            prop_assert!(!name.contains(['/', '\\']));
         }
 
         #[test]
