@@ -21,3 +21,15 @@ describe("api wrappers (4.6)", () => {
     ]);
   });
 });
+
+describe("errorMessage outside the desktop window", () => {
+  it("explains the missing Tauri bridge instead of showing the raw TypeError", async () => {
+    const { errorMessage, NOT_IN_APP_MESSAGE } = await import("./api");
+    const raw = new TypeError(
+      'can\'t access property "invoke", window.__TAURI_INTERNALS__ is undefined'
+    );
+    expect(errorMessage(raw)).toBe(NOT_IN_APP_MESSAGE);
+    expect(errorMessage("disk full")).toBe("disk full");
+    expect(errorMessage(42)).toBe("Unknown error");
+  });
+});

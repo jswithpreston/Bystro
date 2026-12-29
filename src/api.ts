@@ -25,10 +25,17 @@ export const isEngineAvailable = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Tauri rejects with the Rust `Err(String)`; normalise anything else to a message. */
+export const NOT_IN_APP_MESSAGE =
+  "This page is open in a web browser, so it cannot reach the Bystro engine. " +
+  "Close this tab and use the Bystro desktop window (run `npm run tauri dev`, or launch the installed app).";
+
 export function errorMessage(err: unknown): string {
-  if (typeof err === "string") return err;
-  if (err instanceof Error) return err.message;
-  return "Unknown error";
+  const raw = typeof err === "string" ? err : err instanceof Error ? err.message : "";
+  // Outside the desktop window Tauri's bridge does not exist and every call throws this.
+  if (raw.includes("__TAURI_INTERNALS__") || raw.includes("__TAURI__")) {
+    return NOT_IN_APP_MESSAGE;
+  }
+  return raw || "Unknown error";
 }
 
 export const getDaemonStatus = () => invoke<DaemonStatus>("daemon_status");
