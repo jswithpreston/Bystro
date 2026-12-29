@@ -9,7 +9,7 @@ never released.
 
 ```bash
 npm run build:extension          # extension/dist/firefox
-npx web-ext lint -s extension/dist/firefox
+npx --yes web-ext@10.10.0 lint -s extension/dist/firefox
 npm run test:e2e-firefox         # real headless Firefox + the real daemon
 ```
 
@@ -42,7 +42,7 @@ files are only for loading temporarily or for uploading to AMO.
 Command-line alternative with API keys (Developer Hub -> *Manage API Keys*):
 
 ```bash
-npx web-ext sign --source-dir extension/dist/firefox --channel listed \
+npx --yes web-ext@10.10.0 sign --source-dir extension/dist/firefox --channel listed \
   --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
 ```
 
@@ -52,7 +52,7 @@ For people who should not use the AMO page, sign the same package as `unlisted`.
 automatically and returns a `.xpi` that installs in release Firefox:
 
 ```bash
-npx web-ext sign --source-dir extension/dist/firefox --channel unlisted \
+npx --yes web-ext@10.10.0 sign --source-dir extension/dist/firefox --channel unlisted \
   --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
 ```
 

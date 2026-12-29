@@ -270,7 +270,7 @@ jobs:
       - name: Build extension packages
         run: node extension/build.mjs
       - name: Lint the Firefox add-on
-        run: npx web-ext lint -s extension/dist/firefox
+        run: npx --yes web-ext@10.10.0 lint -s extension/dist/firefox
       - name: Zip the Firefox package (the only shipped extension)
         run: (cd extension/dist/firefox && zip -r ../../../bystro-firefox.zip .)
       - name: Upload extension

@@ -20,7 +20,15 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  existsSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -250,11 +258,22 @@ test("an unpaired extension leaves the download to Firefox", async () => {
   const before = savedFiles().length;
   await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), "not-the-real-token");
   await clickDownload();
-  await poll(
-    browserDownloads,
-    (d) => Array.isArray(d) && d.some((x) => x.state === "complete"),
-    60_000
-  );
+  // Judge by what reached disk, not by Firefox's download list: on some runners the list stays
+  // empty even though Firefox saved the file.
+  try {
+    await poll(
+      async () => ffFiles(),
+      (f) => f.length === 1 && statSync(join(ffDownloadDir, f[0])).size === payload.length,
+      60_000
+    );
+  } catch (e) {
+    const list = await browserDownloads().catch((err) => `(could not read: ${err.message})`);
+    console.error("FIREFOX DOWNLOAD LIST:", JSON.stringify(list));
+    console.error("FIREFOX DIR:", JSON.stringify(readdirSync(ffDownloadDir)));
+    console.error("BYSTRO SAVE DIR:", JSON.stringify(savedFiles()));
+    console.error("FIXTURE REQUESTS:", JSON.stringify(requests.slice(-8)));
+    throw e;
+  }
   assert.equal(savedFiles().length, before, "Bystro must save nothing new");
   const got = ffFiles();
   assert.equal(got.length, 1);
