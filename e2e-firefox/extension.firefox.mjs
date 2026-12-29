@@ -228,6 +228,13 @@ const ffFiles = () => readdirSync(ffDownloadDir).filter((f) => !f.endsWith(".par
 // Runs inside the extension's options page, so `browser`/`chrome` are the add-on's own APIs.
 async function inExtension(fn, ...args) {
   await gotoOptions();
+  // The page can still be loading right after navigation (slower CI runners): wait until the
+  // extension APIs exist before running anything in it.
+  await driver.wait(
+    async () => driver.executeScript("return typeof chrome !== 'undefined' && !!chrome.storage"),
+    20_000,
+    "the extension page never got its chrome.* APIs"
+  );
   return driver.executeAsyncScript(
     `const done = arguments[arguments.length - 1];
      const args = Array.prototype.slice.call(arguments, 0, -1);
