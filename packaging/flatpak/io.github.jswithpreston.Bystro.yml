@@ -1,0 +1,111 @@
+# Flatpak manifest for Bystro. Build and install locally with:
+#   flatpak-builder --user --install --force-clean build packaging/flatpak/io.github.jswithpreston.Bystro.yml
+# See packaging/flatpak/README.md (regenerating the *-sources.json files, pinning the commit).
+app-id: io.github.jswithpreston.Bystro
+runtime: org.gnome.Platform
+runtime-version: '51' # ships webkit2gtk-4.1 (checked in the installed runtime), libsoup3, libcurl, openssl
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: bystro-desktop
+
+finish-args:
+  # Downloads, the yt-dlp/megatools network traffic, FTP, BitTorrent (TCP/UDP, DHT).
+  - --share=network
+  # Window system. Wayland first, X11 only as a fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # WebKitGTK rendering.
+  - --device=dri
+  # Default save folder is the user's Downloads. NOT the whole home.
+  - --filesystem=xdg-download
+  # Helper tools live inside the sandbox; the app looks at these before PATH.
+  - --env=BYSTRO_YTDLP=/app/bin/yt-dlp
+  - --env=BYSTRO_MEGATOOLS=/app/bin/megatools
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+  env:
+    CARGO_HOME: /run/build/bystro/cargo
+    CARGO_NET_OFFLINE: 'true'
+    npm_config_offline: 'true'
+    XDG_CACHE_HOME: /run/build/bystro/flatpak-node/cache
+    npm_config_cache: /run/build/bystro/flatpak-node/npm-cache
+    CI: 'true'
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+
+modules:
+  # ---- yt-dlp: upstream release zipapp (needs python3, which the runtime provides). ----
+  - name: yt-dlp
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 yt-dlp /app/bin/yt-dlp
+    sources:
+      - type: file
+        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp
+        sha256: 64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf
+        # No x-checker-data: yt-dlp releases weekly; the owner bumps this deliberately.
+
+  # ---- ffmpeg: needed to join HLS/DASH streams (yt-dlp calls it). Minimal build, no GPL parts. ----
+  - name: ffmpeg
+    buildsystem: autotools
+    config-opts:
+      - --disable-debug
+      - --disable-doc
+      - --disable-static
+      - --enable-shared
+      - --disable-ffplay
+      - --disable-autodetect
+      - --enable-openssl
+      - --enable-version3
+    build-options:
+      strip: true
+    cleanup:
+      - /share/ffmpeg/examples
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        sha256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+
+  # ---- megatools: Mega.nz links. Meson build against the runtime's glib, libcurl and openssl. ----
+  - name: megatools
+    buildsystem: meson
+    config-opts:
+      - -Dman=false
+      - -Dsymlinks=false
+    sources:
+      - type: archive
+        url: https://xff.cz/megatools/builds/megatools-1.12.3.20261204.tar.gz
+        sha256: 9b3ce406c2aa2bad1dd73619cd08289e71521a71a6ffeb067c85eb525b4823cd
+
+  # ---- Bystro itself. ----
+  - name: bystro
+    buildsystem: simple
+    build-options:
+      env:
+        # Window class / Wayland app-id and D-Bus single-instance name must equal the Flatpak id.
+        TAURI_CONFIG: '{"identifier":"io.github.jswithpreston.Bystro"}'
+    build-commands:
+      - npm ci --offline --no-audit --no-fund
+      - npm run tauri build -- --no-bundle -- --locked --offline
+      - install -Dm755 src-tauri/target/release/bystro-desktop /app/bin/bystro-desktop
+      - install -Dm644 packaging/flatpak/io.github.jswithpreston.Bystro.desktop -t /app/share/applications
+      - install -Dm644 packaging/flatpak/io.github.jswithpreston.Bystro.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 packaging/flatpak/io.github.jswithpreston.Bystro.svg /app/share/icons/hicolor/scalable/apps/io.github.jswithpreston.Bystro.svg
+      - install -Dm644 packaging/flatpak/io.github.jswithpreston.Bystro.png /app/share/icons/hicolor/512x512/apps/io.github.jswithpreston.Bystro.png
+    sources:
+      # Pin to the release tag AND its commit (Flathub requires a commit). Replace the
+      # placeholder after tagging: git rev-parse v2.0.0^{commit}
+      - type: git
+        url: https://github.com/jswithpreston/Bystro.git
+        tag: v2.0.0
+        commit: 0000000000000000000000000000000000000000
+      - cargo-sources.json
+      - node-sources.json

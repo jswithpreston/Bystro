@@ -72,6 +72,10 @@ Output: `src-tauri/target/release/bundle/{deb,rpm,appimage}/` and the raw binary
 change `Cargo.lock`. Building an `.rpm` needs `rpm-build`; a `.deb` needs `dpkg`. The AppImage
 step downloads helper tools on first use, so it needs network access.
 
+Install guide for Fedora (KDE), Flatpak, deb and AppImage: [docs/INSTALL.md](docs/INSTALL.md).
+Flatpak/Flathub packaging (not built or published yet): [packaging/flatpak/](packaging/flatpak/README.md),
+[docs/FLATHUB_SUBMISSION.md](docs/FLATHUB_SUBMISSION.md).
+
 ### Releases
 
 Pushing a tag such as `v2.1.0` runs `.github/workflows/release.yml`. It checks that the tag

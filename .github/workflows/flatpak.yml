@@ -1,0 +1,27 @@
+name: Flatpak
+
+on:
+  pull_request:
+    paths:
+      - "packaging/flatpak/**"
+      - ".github/workflows/flatpak.yml"
+
+permissions:
+  contents: read
+
+# NOT yet run. The container tag (gnome-51) is unverified, and the manifest's git source still has a
+# placeholder commit, so this fails until the owner pins the release commit (packaging/flatpak/README.md).
+jobs:
+  flatpak:
+    name: Build Flatpak
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@3ec0682d23424395d497df2ae894aa0c5cd79c6e # v6.5
+        with:
+          bundle: bystro.flatpak
+          manifest-path: packaging/flatpak/io.github.jswithpreston.Bystro.yml
+          cache-key: flatpak-builder-${{ github.sha }}

@@ -59,7 +59,8 @@
         "depends": [
           "webkit2gtk4.1",
           "gtk3"
-        ]
+        ],
+        "desktopTemplate": "../packaging/bystro.desktop.hbs"
       },
       "appimage": {
         "bundleMediaFramework": false

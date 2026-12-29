@@ -10,6 +10,12 @@ an extension that started downloads, AI categorization); they have been removed 
 kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ## [Unreleased]
+- **Packaging (Flatpak, Fedora):** `packaging/flatpak/` holds a Flatpak manifest, desktop file,
+  AppStream metainfo, icons and generated offline `cargo-sources.json`/`node-sources.json`
+  for `io.github.jswithpreston.Bystro`; `packaging/fedora/bystro.spec` is a COPR-style spec; the
+  `.rpm` now uses the same desktop template (magnet and torrent handlers); `docs/INSTALL.md` and
+  `docs/FLATHUB_SUBMISSION.md` are new. The Flatpak built and started locally (from a local copy of the tree); it was NOT linted
+  with flatpak-builder-lint unless noted in the roadmap, and nothing was submitted to Flathub.
 - **Video pages that refuse Bystro now work through yt-dlp** (found by trying a real TikTok link):
   a server that answers the direct check with an HTTP error (TikTok: 403) is treated as a page and
   sent to the yt-dlp resolver; yt-dlp's `cookies` field is forwarded as a proper `Cookie` header;
