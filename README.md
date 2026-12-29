@@ -13,7 +13,7 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 ## ✨ Features
 
 - **⚡ Parallel Range Downloads** — Up to 32 concurrent TCP workers with dynamic byte-range splitting
-- **🌐 Browser Integration** — Local daemon intercepts downloads from Firefox, Chrome, Brave, Edge, Zen, Arc, Opera
+- **🌐 Browser Integration** — The Bystro Firefox extension hands browser downloads to the local daemon (Firefox only; there is no Chrome extension)
 - **💾 Crash-Resilient State** — Embedded SQLite persists progress; resume interrupted downloads instantly
 - **📊 Real-Time Telemetry** — Live segment visualizer showing speed, progress, and active connections
 - **🗂️ Auto-categorization** — Files are sorted into categories by extension and MIME type (a fixed rule set, not AI). The optional AI Organizer is advisory only and is currently disabled until in-app API-key support exists
@@ -57,8 +57,8 @@ step downloads helper tools on first use, so it needs network access.
 
 Pushing a tag such as `v2.1.0` runs `.github/workflows/release.yml`. It checks that the tag
 equals the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and
-`extension/manifest.json`, builds the `.deb`, `.rpm`, AppImage and the Chrome and Firefox
-extension zips, and attaches them to a GitHub release together with a `SHA256SUMS` file
+`extension/manifest.json`, builds the `.deb`, `.rpm`, AppImage and the Firefox
+extension (`bystro-extension-firefox-<version>.zip` plus an identical `.xpi` copy), and attaches them to a GitHub release together with a `SHA256SUMS` file
 (`sha256sum --check SHA256SUMS`). Cut a release with:
 
 ```bash
@@ -93,8 +93,14 @@ How the pieces fit: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Extension prot
 
 ## 🦊 Browser Extension
 
-1. Build the per-browser packages: `npm run build:extension` → `extension/dist/chrome` and `extension/dist/firefox`
-   (Chrome/Edge/Brave: *Load unpacked* on the `chrome` folder; Firefox: *Load Temporary Add-on* on `firefox/manifest.json`)
+The extension ships for **Firefox only** (publishing on addons.mozilla.org is free; the Chrome
+Web Store charges a fee). There is no Chrome package. A Chromium build exists solely as an internal
+test harness for Playwright and is never released.
+
+1. Build it: `npm run build:extension` writes `extension/dist/firefox`. Load it temporarily with
+   `about:debugging#/runtime/this-firefox` -> *Load Temporary Add-on...* -> pick
+   `extension/dist/firefox/manifest.json` (needs Firefox 140 or newer; it is removed when Firefox
+   restarts). Publishing and signing: [docs/EXTENSION_PUBLISHING.md](docs/EXTENSION_PUBLISHING.md).
 2. **Pair it once:** in the Bystro app open *Browser Integration*, copy the key, and paste it into the extension's settings page. Bystro rejects any request without it.
 3. Click a download link. The extension pauses the browser's copy and sends the URL to `http://127.0.0.1:18442` (`catch_download`); Bystro reads the real size and name from the server and starts the parallel download. If Bystro isn't running, the browser download continues as normal.
 

@@ -53,14 +53,15 @@ jobs:
       - run: npm ci
       - name: Build deb, rpm and AppImage
         run: npm run tauri build -- --bundles deb,rpm,appimage -- --locked
-      - name: Build per-browser extension packages
+      # Firefox only: the chromium-test build is an internal e2e harness and is never released.
+      - name: Build the Firefox extension package
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           node extension/build.mjs
           mkdir -p staging
-          (cd extension/dist/chrome && zip -r -X "../../../staging/bystro-extension-chrome-${VERSION}.zip" .)
           (cd extension/dist/firefox && zip -r -X "../../../staging/bystro-extension-firefox-${VERSION}.zip" .)
+          cp "staging/bystro-extension-firefox-${VERSION}.zip" "staging/bystro-extension-firefox-${VERSION}.xpi"
           cp src-tauri/target/release/bundle/deb/*.deb \
              src-tauri/target/release/bundle/rpm/*.rpm \
              src-tauri/target/release/bundle/appimage/*.AppImage staging/
