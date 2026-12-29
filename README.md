@@ -28,14 +28,18 @@ services. Treat the rows marked "stand-in" as "designed for" until you have seen
 
 | Download type | Tested against | Real service verified? |
 | --- | --- | --- |
-| Plain http(s) files (parallel, resume, limits) | local test servers, CI full-app e2e | local only |
+| Plain http(s) files (parallel, resume, limits) | local test servers, CI full-app e2e | yes: owner tried a real file once |
 | Firefox extension hand-off | real headless Firefox + real daemon | yes (local) |
-| Video pages (TikTok etc.) | real yt-dlp on a local stream; **one real TikTok video** looked up and downloaded end to end (3.5 MB) | partly: one TikTok video once; not YouTube or other sites |
-| Streaming (HLS/DASH) | real yt-dlp + ffmpeg on a local stream | **no** |
-| Google Drive, Dropbox, OneDrive, MediaFire | hand-written approximations of their pages | **no**: sites change often |
-| Mega | scripted stand-in for megatools | **no** |
-| FTP / FTPS | one local libunftp server | **no**: real servers differ |
-| Torrents and magnet links | a seeder on 127.0.0.1, DHT off | **no**: no real swarm, tracker, NAT |
+| Video pages (TikTok etc.) | real yt-dlp, a real TikTok video end to end, local streams | yes: TikTok once; owner also tried other video sites once |
+| Streaming (HLS/DASH) | real yt-dlp + ffmpeg on a local stream | local stream only |
+| Dropbox, OneDrive, MediaFire | hand-written approximations of their pages | yes: owner tried each once (reported working) |
+| Google Drive | hand-written approximation of its pages | **no**: not yet tried on a real file |
+| Mega | scripted stand-in for megatools | yes: owner tried once (reported working) |
+| FTP / FTPS | one local libunftp server | yes: owner tried a real FTP file once (FTPS not tried) |
+| Torrents and magnet links | a seeder on 127.0.0.1, DHT off | yes: owner tried a real magnet and .torrent once |
+
+"Owner tried once" means a single manual try on one machine, reported by the owner, not a repeatable
+test. These services change often, so a link that works today may break later.
 
 To confirm on your machine, try one real link of each kind: a Drive file, a Linux ISO magnet link, a
 TikTok video, a public FTP file.
