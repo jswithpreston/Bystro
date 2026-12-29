@@ -63,6 +63,16 @@
     }
   }
 
+  // Everything the daemon's `catch_download` accepts that a user may send on purpose: web files,
+  // FTP(S) and magnet links. Used by the page-download features, NOT by auto-interception.
+  function isSendableUrl(url) {
+    try {
+      return ["http:", "https:", "ftp:", "ftps:", "magnet:"].includes(new URL(url).protocol);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function isDomainDisabled(url, disabledDomains) {
     try {
       const host = new URL(url).hostname.toLowerCase();
@@ -147,6 +157,7 @@
     normalizeSettings,
     sanitizeSettingsUpdate,
     isInterceptableUrl,
+    isSendableUrl,
     isDomainDisabled,
     fileNameFromPath,
     interceptDecision,

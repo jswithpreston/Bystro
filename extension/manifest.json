@@ -3,7 +3,16 @@
   "name": "Bystro Download Accelerator",
   "version": "2.0.0",
   "description": "Intercept downloads and send to Bystro for parallel multi-threaded acceleration",
-  "permissions": ["downloads", "contextMenus", "storage", "cookies", "notifications", "alarms"],
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "storage",
+    "cookies",
+    "notifications",
+    "alarms",
+    "activeTab",
+    "scripting"
+  ],
   "host_permissions": ["http://127.0.0.1:18442/*"],
   "optional_host_permissions": ["<all_urls>"],
   "background": {

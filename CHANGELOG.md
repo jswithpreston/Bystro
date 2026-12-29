@@ -10,6 +10,13 @@ an extension that started downloads, AI categorization); they have been removed 
 kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ## [Unreleased]
+- **Extension: download the current page and find downloads on it.** The popup has *Download this
+  page* (disabled with a reason when Bystro is off or not paired) and *Find downloads on this
+  page*, an on-demand scan (`activeTab` + `scripting`, no host permissions) that lists files,
+  media, magnet, `.torrent`, FTP and file-sharing links as a checklist and sends the selection one
+  by one. Right-click menu: *Download page / link / media with Bystro* (links may be http, https,
+  ftp, ftps or magnet). Added `docs/PRIVACY.md`, `docs/EXTENSION_TESTING.md`, and AMO listing
+  text and signing steps in `docs/EXTENSION_PUBLISHING.md`.
 - **Video pages that refuse Bystro now work through yt-dlp** (found by trying a real TikTok link):
   a server that answers the direct check with an HTTP error (TikTok: 403) is treated as a page and
   sent to the yt-dlp resolver; yt-dlp's `cookies` field is forwarded as a proper `Cookie` header;
