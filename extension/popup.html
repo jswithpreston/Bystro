@@ -154,6 +154,52 @@
         border: 1px solid #3a3a5a;
         color: #aaa;
       }
+      .btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .found-list {
+        list-style: none;
+        max-height: 220px;
+        overflow-y: auto;
+        margin-top: 8px;
+        border: 1px solid #2a2a4a;
+        border-radius: 6px;
+      }
+      .found-list li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        font-size: 11px;
+        border-bottom: 1px solid #2a2a4a;
+      }
+      .found-list .name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .found-list .host {
+        color: #888;
+        max-width: 80px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .badge {
+        background: #2a2a4a;
+        border-radius: 4px;
+        padding: 1px 5px;
+        font-size: 10px;
+      }
+      .res-ok {
+        color: #00d4aa;
+      }
+      .res-fail {
+        color: #ff4444;
+      }
       .footer {
         margin-top: 16px;
         padding-top: 12px;
@@ -178,6 +224,24 @@
       <div id="status" class="status stopped">
         <div class="status-indicator"></div>
         <span id="status-text">Checking daemon...</span>
+      </div>
+
+      <div class="setting" style="flex-direction: column; align-items: stretch; gap: 8px">
+        <div class="setting-label">
+          <span class="setting-title">This page</span>
+          <span id="page-url" class="setting-desc">No page</span>
+        </div>
+        <button id="page-btn" class="btn" style="margin-top: 0" disabled>Download this page</button>
+        <span id="page-reason" class="setting-desc" role="status"></span>
+        <button id="find-btn" class="btn secondary" style="margin-top: 0" disabled>
+          Find downloads on this page
+        </button>
+        <span id="find-summary" class="setting-desc" role="status"></span>
+        <div id="found" hidden>
+          <label class="setting-desc"> <input type="checkbox" id="select-all" /> Select all </label>
+          <ul id="found-list" class="found-list"></ul>
+          <button id="send-selected" class="btn" style="margin-top: 8px">Send 0 to Bystro</button>
+        </div>
       </div>
 
       <div class="setting">
@@ -241,6 +305,7 @@
     </div>
 
     <script src="lib.js"></script>
+    <script src="pagescan.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

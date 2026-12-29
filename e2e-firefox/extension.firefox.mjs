@@ -10,6 +10,13 @@
 // the test runs a one-line chrome.storage.local.set inside the options page (extension
 // context), because the UI refuses to save a token the daemon rejects.
 //
+// The popup ("Download this page" / "Find downloads") is driven the same way: it is opened as a
+// normal tab at popup.html?tabId=N. TEST SEAM: popup.js honours ?tabId only when
+// chrome.tabs.getCurrent() returns a tab (i.e. the popup is not a real toolbar popup). A real
+// toolbar click also grants "activeTab"; the test reproduces exactly that grant from the
+// privileged context (extension.tabManager.addActiveTabPermission), so the page is scanned with
+// activeTab only and the extension has no broad host permission here either.
+//
 // If something already listens on 18442 (e.g. the desktop app), run the whole thing in a private
 // network namespace: unshare -rn sh -c 'ip link set lo up && npm run test:e2e-firefox'
 // (fetch the driver once outside it, because the namespace has no internet).
@@ -32,6 +39,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { Builder, By, until } from "selenium-webdriver";
 import firefox from "selenium-webdriver/firefox.js";
 import { download as downloadGeckodriver } from "geckodriver";
@@ -43,7 +51,7 @@ const EXT_UUID = "7f3b6a52-2c1e-4b8e-9a53-0d1e5f6a7b89";
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let tmp, fixtureUrl, payload, daemon, daemonInfo, driver, fixture, ffDownloadDir;
+let tmp, fixtureUrl, payload, small, daemon, daemonInfo, driver, fixture, ffDownloadDir;
 const requests = [];
 
 async function poll(fn, check, timeout = 30_000) {
@@ -63,9 +71,29 @@ before(async () => {
   ffDownloadDir = join(tmp, "firefox-downloads");
   mkdirSync(ffDownloadDir);
   payload = randomBytes(3 * 1024 * 1024 + 123);
+  small = randomBytes(200 * 1024 + 7);
 
   fixture = createServer((req, res) => {
     requests.push({ url: req.url, range: req.headers.range });
+    if (req.url === "/page") {
+      res.setHeader("Content-Type", "text/html");
+      return res.end(`<!doctype html><title>fixture</title><body>
+<a href="/files/plain.bin">plain</a>
+<a href="/about.html">not a download</a>
+<a href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Fixture+Magnet">magnet</a>
+<a href="ftp://127.0.0.1:1/pub/disk.iso">ftp</a>
+<a href="/x/linux.torrent">torrent</a>
+<video src="/v/clip.mp4"></video>
+<video id="b"></video>
+<script>document.getElementById("b").src = URL.createObjectURL(new Blob(["x"], { type: "video/mp4" }));</script>`);
+    }
+    if (req.url === "/files/plain.bin" || req.url === "/v/clip.mp4") {
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": small.length,
+      });
+      return res.end(req.method === "HEAD" ? undefined : small);
+    }
     if (req.url === "/") {
       res.setHeader("Content-Type", "text/html");
       return res.end('<a id="dl" href="/get?id=7">download</a>');
@@ -180,15 +208,16 @@ async function openExtensionPage(url) {
 }
 // Opens the options page in a fresh tab and closes the previous extension tab, if any.
 let extTab, webTab;
-async function gotoOptions() {
+async function gotoExtPage(url) {
   if (extTab) {
     await driver.switchTo().window(extTab);
     await driver.close();
     await driver.switchTo().window((await driver.getAllWindowHandles())[0]);
   }
-  await openExtensionPage(optionsUrl);
+  await openExtensionPage(url);
   extTab = await driver.getWindowHandle();
 }
+const gotoOptions = () => gotoExtPage(optionsUrl);
 const optionsUrl = `moz-extension://${EXT_UUID}/options.html`;
 const savedFiles = () => {
   const dir = daemonInfo.saveDir;
@@ -278,4 +307,126 @@ test("an unpaired extension leaves the download to Firefox", async () => {
   const got = ffFiles();
   assert.equal(got.length, 1);
   assert.equal(sha(readFileSync(join(ffDownloadDir, got[0]))), sha(payload));
+});
+
+// ---- popup: current page features -------------------------------------------------------
+
+// Navigates the web tab to the fixture page and returns the extension's tab id for it, after
+// granting activeTab exactly as a toolbar click would.
+async function prepareFixtureTab() {
+  await driver.switchTo().window(webTab);
+  await driver.get(fixtureUrl + "/page");
+  await driver.wait(until.elementLocated(By.css("video")), 10_000);
+  await driver.setContext(firefox.Context.CHROME);
+  try {
+    return await driver.executeScript(
+      `const policy = WebExtensionPolicy.getByID(arguments[0]);
+       const tab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec.endsWith("/page"));
+       if (!tab) throw new Error("fixture tab not found");
+       policy.extension.tabManager.addActiveTabPermission(tab);
+       return policy.extension.tabManager.getWrapper(tab).id;`,
+      ADDON_ID
+    );
+  } finally {
+    await driver.setContext(firefox.Context.CONTENT);
+  }
+}
+
+const rows = () => {
+  const db = new DatabaseSync(join(tmp, "data", "bystro.db"), { readOnly: true });
+  try {
+    return db.prepare("SELECT url, kind, name FROM downloads").all();
+  } finally {
+    db.close();
+  }
+};
+const textOf = (id) => driver.findElement(By.id(id)).getText();
+
+test("popup 'Find downloads' lists the page's files and sends the selection to Bystro", async () => {
+  // Paired again (the earlier test of this file may have changed the token).
+  await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), daemonInfo.token);
+  const tabId = await prepareFixtureTab();
+  await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
+
+  await driver.wait(async () => (await textOf("status-text")).includes("Connected"), 15_000);
+  await driver.wait(async () => await driver.findElement(By.id("find-btn")).isEnabled(), 10_000);
+  await driver.findElement(By.id("find-btn")).click();
+  await driver.wait(
+    async () => (await driver.findElements(By.css("#found-list li"))).length === 5,
+    15_000
+  );
+
+  // The blob: video is reported as skipped, not listed.
+  assert.match(await textOf("find-summary"), /1 blob:\/data: media item\(s\) skipped/);
+  const listed = [];
+  for (const li of await driver.findElements(By.css("#found-list li"))) {
+    listed.push({
+      name: await li.findElement(By.css(".name")).getText(),
+      type: await li.findElement(By.css(".badge")).getText(),
+    });
+  }
+  const types = Object.fromEntries(listed.map((l) => [l.name, l.type]));
+  assert.deepEqual(types, {
+    "plain.bin": "file",
+    "Fixture Magnet": "magnet",
+    "disk.iso": "ftp",
+    "linux.torrent": "torrent",
+    "clip.mp4": "video",
+  });
+
+  await driver.findElement(By.id("select-all")).click();
+  assert.equal(await textOf("send-selected"), "Send 5 to Bystro");
+  await driver.findElement(By.id("send-selected")).click();
+  await driver.wait(
+    async () => {
+      const r = await driver.findElements(By.css("#found-list .result"));
+      const t = await Promise.all(r.map((e) => e.getText()));
+      return t.length === 5 && t.every((x) => x === "queued");
+    },
+    30_000,
+    "every item should show 'queued'"
+  );
+
+  // Real files arrived byte-identical for the two plain links.
+  await poll(
+    async () => savedFiles(),
+    (f) => f.includes("plain.bin") && f.includes("clip.mp4"),
+    60_000
+  );
+  for (const n of ["plain.bin", "clip.mp4"])
+    assert.equal(sha(readFileSync(join(daemonInfo.saveDir, n))), sha(small), n);
+
+  // The other kinds were accepted and created with the right backend.
+  const byUrl = Object.fromEntries(rows().map((r) => [r.url, r.kind]));
+  assert.equal(byUrl["ftp://127.0.0.1:1/pub/disk.iso"], "ftp");
+  assert.equal(byUrl[`${fixtureUrl}/x/linux.torrent`], "torrent");
+  const magnet = rows().find((r) => r.url.startsWith("magnet:"));
+  assert.equal(magnet.kind, "magnet");
+});
+
+test("popup 'Download this page' sends the page address", async () => {
+  const tabId = await prepareFixtureTab();
+  await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
+  const btn = await driver.findElement(By.id("page-btn"));
+  await driver
+    .wait(async () => btn.isEnabled(), 15_000)
+    .catch(async (e) => {
+      throw new Error(
+        `${e.message}; status="${await textOf("status-text")}" reason="${await textOf("page-reason")}" url="${await textOf("page-url")}"`
+      );
+    });
+  await btn.click();
+  await driver.wait(async () => (await textOf("page-reason")).includes("Page sent"), 15_000);
+  assert.ok(
+    rows().some((r) => r.url === fixtureUrl + "/page"),
+    "page URL reached the daemon"
+  );
+});
+
+test("an unpaired extension disables 'Download this page' with a reason", async () => {
+  await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), "not-the-real-token");
+  const tabId = await prepareFixtureTab();
+  await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
+  await driver.wait(async () => (await textOf("page-reason")).includes("not paired"), 15_000);
+  assert.equal(await driver.findElement(By.id("page-btn")).isEnabled(), false);
 });

@@ -1,5 +1,6 @@
 // Bystro Extension Popup Script
 const L = BystroLib;
+const S = BystroScan;
 
 const statusEl = document.getElementById("status");
 const statusTextEl = document.getElementById("status-text");
@@ -11,6 +12,7 @@ const sendResultEl = document.getElementById("send-result");
 const openOptionsEl = document.getElementById("open-options");
 const reportIssueEl = document.getElementById("report-issue");
 
+let daemonState = null; // null until the first status answer
 let currentSettings = { ...L.DEFAULT_SETTINGS };
 
 async function loadSettings() {
@@ -53,6 +55,8 @@ async function updateDaemonStatus() {
   const [cls, text] = STATUS_TEXT[state] || STATUS_TEXT.error;
   statusEl.className = "status " + cls;
   statusTextEl.textContent = text;
+  daemonState = state;
+  updatePageButtons();
 }
 
 toggleAutoEl.addEventListener("click", async () => {
@@ -92,3 +96,192 @@ reportIssueEl.addEventListener("click", (e) => {
 loadSettings();
 updateDaemonStatus();
 setInterval(updateDaemonStatus, 10000);
+
+// ---- the current page ------------------------------------------------------------------
+// "Download this page" sends the tab address (the engine resolves video pages, manifests,
+// magnet and file-sharing pages). "Find downloads" injects pagescan.collectRaw into the active
+// tab ON DEMAND (activeTab is granted by opening this popup; there is no host permission) and
+// lists what it found. Everything the page produced is untrusted and rendered with textContent.
+
+const pageUrlEl = document.getElementById("page-url");
+const pageBtnEl = document.getElementById("page-btn");
+const pageReasonEl = document.getElementById("page-reason");
+const findBtnEl = document.getElementById("find-btn");
+const findSummaryEl = document.getElementById("find-summary");
+const foundEl = document.getElementById("found");
+const foundListEl = document.getElementById("found-list");
+const selectAllEl = document.getElementById("select-all");
+const sendSelectedEl = document.getElementById("send-selected");
+
+let pageTab = null; // { id, url }
+let found = []; // processed candidates
+let sending = false;
+let pageNote = ""; // result of the last "Download this page" click
+let rowsForBatch = [];
+
+// TEST SEAM (documented in e2e-firefox/extension.firefox.mjs): when this page is opened as a
+// normal browser tab (tabs.getCurrent() returns a tab; a real toolbar popup never does), a
+// `?tabId=N` query selects the tab to act on. Never reachable from the toolbar flow.
+async function resolveTargetTab() {
+  const wanted = Number(new URLSearchParams(location.search).get("tabId"));
+  if (Number.isInteger(wanted) && wanted > 0) {
+    const self = await chrome.tabs.getCurrent();
+    if (self) return chrome.tabs.get(wanted);
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+const NO_STATUS_REASON = {
+  unauthorized:
+    "Bystro is running but this extension is not paired. Open Settings and paste the pairing token.",
+  unreachable: "Bystro is not running. Start the app first.",
+  error: "Bystro returned an error. Check that the app is up to date.",
+};
+
+function updatePageButtons() {
+  const sendable = !!(pageTab && L.isSendableUrl(pageTab.url));
+  let reason = "";
+  if (daemonState === null) reason = "Checking Bystro...";
+  else if (daemonState !== "ok") reason = NO_STATUS_REASON[daemonState] || NO_STATUS_REASON.error;
+  else if (!sendable)
+    reason = "This kind of page (about:, file:, extension pages) cannot be downloaded.";
+  pageBtnEl.disabled = !!reason || sending;
+  pageReasonEl.textContent = reason || pageNote;
+  // Scanning is local to the browser; it only needs a normal web page.
+  findBtnEl.disabled = !(pageTab && /^https?:/i.test(pageTab.url || "")) || sending;
+  updateSendLabel();
+}
+
+async function initPage() {
+  try {
+    pageTab = await resolveTargetTab();
+  } catch (e) {
+    pageTab = null;
+  }
+  pageUrlEl.textContent = pageTab && pageTab.url ? pageTab.url : "No page available";
+  updatePageButtons();
+}
+
+pageBtnEl.addEventListener("click", async () => {
+  pageBtnEl.disabled = true;
+  pageNote = "Sending...";
+  pageReasonEl.textContent = pageNote;
+  try {
+    const r = await chrome.runtime.sendMessage({
+      type: "sendItem",
+      url: pageTab.url,
+    });
+    pageNote = r.ok ? "Page sent to Bystro." : r.message;
+  } catch (e) {
+    pageNote = "Could not reach the extension worker.";
+  }
+  updatePageButtons();
+});
+
+function selectedItems() {
+  return [...foundListEl.querySelectorAll("input[type=checkbox]:checked")].map(
+    (cb) => found[Number(cb.dataset.index)]
+  );
+}
+
+function updateSendLabel() {
+  const n = selectedItems().length;
+  sendSelectedEl.textContent = `Send ${n} to Bystro`;
+  sendSelectedEl.disabled = n === 0 || sending || daemonState !== "ok";
+  sendSelectedEl.title = daemonState !== "ok" ? "Bystro is not running or not paired" : "";
+}
+
+function renderFound() {
+  foundListEl.replaceChildren();
+  found.forEach((item, i) => {
+    const li = document.createElement("li");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.dataset.index = String(i);
+    cb.setAttribute("aria-label", item.name);
+    cb.addEventListener("change", updateSendLabel);
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = item.name;
+    name.title = item.url;
+    const host = document.createElement("span");
+    host.className = "host";
+    host.textContent = item.host;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = item.type;
+    const result = document.createElement("span");
+    result.className = "result";
+    li.append(cb, name, host, badge, result);
+    foundListEl.append(li);
+  });
+  foundEl.hidden = found.length === 0;
+  selectAllEl.checked = false;
+  updateSendLabel();
+}
+
+findBtnEl.addEventListener("click", async () => {
+  findSummaryEl.textContent = "Looking...";
+  try {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId: pageTab.id },
+      func: S.collectRaw,
+    });
+    const processed = S.processRaw(injection.result);
+    found = processed.items;
+    const notes = [];
+    if (processed.skippedBlob)
+      notes.push(
+        `${processed.skippedBlob} blob:/data: media item(s) skipped: they only exist inside the page and cannot be downloaded`
+      );
+    if (processed.truncated) notes.push(`list capped at ${S.MAX_ITEMS}`);
+    findSummaryEl.textContent =
+      `Found ${found.length} download(s).` + (notes.length ? " " + notes.join("; ") + "." : "");
+    renderFound();
+  } catch (e) {
+    findSummaryEl.textContent = "Could not scan this page: " + (e && e.message ? e.message : e);
+  }
+});
+
+selectAllEl.addEventListener("change", () => {
+  for (const cb of foundListEl.querySelectorAll("input[type=checkbox]"))
+    cb.checked = selectAllEl.checked;
+  updateSendLabel();
+});
+
+chrome.runtime.onMessage.addListener((m) => {
+  if (!m || m.type !== "batchProgress") return;
+  const li = rowsForBatch[m.index];
+  if (li) showResult(li, m.result);
+});
+
+function showResult(li, r) {
+  const el = li.querySelector(".result");
+  el.className = "result " + (r.ok ? "res-ok" : "res-fail");
+  el.textContent = r.ok ? "queued" : "failed: " + r.message;
+}
+
+sendSelectedEl.addEventListener("click", async () => {
+  const picks = [...foundListEl.querySelectorAll("input[type=checkbox]:checked")];
+  const items = picks.map((cb) => found[Number(cb.dataset.index)]);
+  if (!items.length) return;
+  sending = true;
+  updatePageButtons();
+  // Progress messages carry the position in this batch; map it back to the list rows.
+  rowsForBatch = picks.map((cb) => cb.closest("li"));
+  try {
+    const r = await chrome.runtime.sendMessage({
+      type: "sendBatch",
+      items: items.map(({ url, name, type }) => ({ url, name, type })),
+      pageUrl: pageTab.url,
+    });
+    r.results.forEach((res, i) => showResult(rowsForBatch[i], res));
+  } catch (e) {
+    findSummaryEl.textContent = "Could not reach the extension worker.";
+  }
+  sending = false;
+  updatePageButtons();
+});
+
+initPage();

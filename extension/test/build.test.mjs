@@ -15,7 +15,7 @@ test("builds the Firefox product plus an internal Chromium test build", () => {
   assert.equal(cm.browser_specific_settings, undefined);
 
   assert.equal(fm.background.service_worker, undefined);
-  assert.deepEqual(fm.background.scripts, ["lib.js", "background.js"]);
+  assert.deepEqual(fm.background.scripts, ["lib.js", "pagescan.js", "background.js"]);
   assert.ok(fm.browser_specific_settings.gecko.id);
   assert.equal(fm.browser_specific_settings.gecko.strict_min_version, "140.0");
   assert.deepEqual(fm.browser_specific_settings.gecko.data_collection_permissions, {
@@ -32,6 +32,7 @@ test("builds the Firefox product plus an internal Chromium test build", () => {
       for (const f of [
         "background.js",
         "lib.js",
+        "pagescan.js",
         "popup.html",
         "popup.js",
         "options.html",

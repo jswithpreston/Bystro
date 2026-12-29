@@ -9,7 +9,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FILES = ["background.js", "lib.js", "popup.html", "popup.js", "options.html", "options.js"];
+const FILES = [
+  "background.js",
+  "lib.js",
+  "pagescan.js",
+  "popup.html",
+  "popup.js",
+  "options.html",
+  "options.js",
+];
 const FIREFOX_ID = "bystro@prestron.org";
 
 export function chromiumTestManifest(base) {
@@ -20,7 +28,7 @@ export function firefoxManifest(base) {
   const m = structuredClone(base);
   delete m.minimum_chrome_version;
   // Firefox runs MV3 background code as an event page made of scripts, not a service worker.
-  m.background = { scripts: ["lib.js", "background.js"] };
+  m.background = { scripts: ["lib.js", "pagescan.js", "background.js"] };
   m.browser_specific_settings = {
     gecko: {
       id: FIREFOX_ID,

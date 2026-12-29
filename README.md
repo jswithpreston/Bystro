@@ -127,7 +127,9 @@ test harness for Playwright and is never released.
 2. **Pair it once:** in the Bystro app open *Browser Integration*, copy the key, and paste it into the extension's settings page. Bystro rejects any request without it.
 3. Click a download link. The extension pauses the browser's copy and sends the URL to `http://127.0.0.1:18442` (`catch_download`); Bystro reads the real size and name from the server and starts the parallel download. If Bystro isn't running, the browser download continues as normal.
 
-Logged-in or signed-URL downloads need *Settings → Send cookies to Bystro* (grants the optional all-sites permission). Cookies are kept in memory only, so such a download can't be resumed after Bystro restarts. Links on pages where interception is blocked can be sent from the popup or the *Download with Bystro* right-click menu.
+Logged-in or signed-URL downloads need *Settings → Send cookies to Bystro* (grants the optional all-sites permission). Cookies are kept in memory only, so such a download can't be resumed after Bystro restarts. Links on pages where interception is blocked can be sent from the popup or the right-click menu.
+
+On the page you are on: the popup's **Download this page** sends the page address (Bystro's engine resolves video pages with yt-dlp, streams, magnet and file-sharing pages), **Find downloads on this page** scans that one tab when you click (permission `activeTab`, no broad host access) and lists files, media, magnet, `.torrent`, FTP and file-sharing links to tick and send, and the right-click menu has *Download page / link / media with Bystro*. Manual test plan: [docs/EXTENSION_TESTING.md](docs/EXTENSION_TESTING.md). Privacy: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 Extension source: `./extension/` (Manifest V3)
 

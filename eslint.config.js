@@ -42,6 +42,7 @@ export default tseslint.config(
         chrome: "readonly",
         module: "readonly",
         BystroLib: "readonly",
+        BystroScan: "readonly",
       },
     },
     rules: { "@typescript-eslint/no-unused-vars": ["error", { caughtErrors: "none" }] },

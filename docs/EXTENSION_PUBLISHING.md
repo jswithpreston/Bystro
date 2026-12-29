@@ -26,6 +26,29 @@ files are only for loading temporarily or for uploading to AMO.
 `about:debugging#/runtime/this-firefox` -> *Load Temporary Add-on...* -> select
 `extension/dist/firefox/manifest.json`. It disappears when Firefox restarts.
 
+## Account and signing, exactly
+
+1. Free account: https://addons.mozilla.org/developers/ -> sign in with a Mozilla account (create
+   one; enable two-factor authentication, AMO requires it to submit). No fee.
+2. **Listed** = public page on addons.mozilla.org, reviewed, signed by Mozilla, auto-updates.
+   **Unlisted** = signed automatically (usually within minutes) and you distribute the `.xpi`
+   yourself. Both produce a file release Firefox will install.
+3. API credentials for the command line: Developer Hub -> Tools -> *Manage API Keys*. You get a
+   JWT issuer and a JWT secret. Keep them in your shell environment only
+   (`export AMO_JWT_ISSUER=...`, `export AMO_JWT_SECRET=...`); never commit them and never paste
+   them into issues or chat.
+4. Check, then sign (nothing is uploaded by `lint`):
+
+```bash
+npm run build:extension
+npx --yes web-ext@10.10.0 lint -s extension/dist/firefox
+npx --yes web-ext@10.10.0 sign -s extension/dist/firefox --channel unlisted \
+  --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+```
+
+`--channel listed` submits for public review instead (you still fill the listing in the Developer
+Hub). Each upload needs a higher `version` than the last one.
+
 ## Publish on AMO (listed, free)
 
 1. Create a free account at https://addons.mozilla.org/developers/ (a Mozilla account with two-factor
@@ -59,22 +82,64 @@ npx --yes web-ext@10.10.0 sign --source-dir extension/dist/firefox --channel unl
 Attach the signed `.xpi` to the GitHub release. Self-hosted add-ons only auto-update if the
 manifest has an `update_url`; this one does not, so users update by installing the new `.xpi`.
 
-## Listing fields to prepare
+## Listing text (ready to paste)
 
-- Name: Bystro Download Accelerator. Summary (max 250 chars): hands browser downloads to the Bystro
-  desktop app for parallel, resumable downloading.
-- Description: what it does, that it needs the Bystro desktop app running on the same computer, and
-  the one-time pairing step.
-- Categories: Download Management. Support site / email, homepage (the GitHub repo), license.
-- Icon (128 px, included) and 1 to 3 screenshots (popup, options page, a download in Bystro).
-- Privacy policy URL (a hosted page, for example the repository's `PRIVACY.md` rendered on GitHub).
-- Notes to reviewer: needs the Bystro app to do anything; the dev daemon in the repo
-  (`cargo run --features dev-daemon --bin bystro-dev-daemon`) lets a reviewer test it.
+**Name:** Bystro Download Accelerator
 
-Permissions to justify in the notes: `downloads` (pause and cancel the browser's copy),
-`cookies` plus the optional all-sites permission (only if the user turns on *Send cookies*),
-`storage`, `contextMenus`, `notifications`, `alarms` (status badge), and the host permission for
-`http://127.0.0.1:18442` (the local Bystro daemon).
+**Summary (max 250 chars):** Send downloads, video pages, magnet links and files found on the
+current page to the Bystro desktop app for fast, resumable, multi-connection downloading.
+
+**Description:**
+
+Bystro Download Accelerator connects Firefox to the Bystro desktop download manager running on
+your own computer.
+
+- Downloads you start in Firefox are handed to Bystro (it splits them into parallel ranges and can resume them).
+- Download this page: send the page you are on (a video page, a stream, a file-sharing page) to Bystro.
+- Find downloads on this page: list the files, media, magnet and FTP links on the page, tick the ones you want and send them.
+- Right-click a page, link or image/video/audio and choose Download with Bystro.
+
+Requires the free Bystro desktop app (https://github.com/jswithpreston/Bystro) to be installed and
+running. Pair the extension once by pasting the key from Bystro's Browser Integration page into the
+extension settings. Nothing is sent anywhere except to the Bystro app on this computer: no
+analytics, no accounts, no remote code.
+
+**Categories:** Download Management (primary). **Support site:** the repository's issues page.
+**Homepage:** https://github.com/jswithpreston/Bystro. **Privacy policy:** `docs/PRIVACY.md`
+(link to it on GitHub, or paste its text into the listing's privacy policy field). **License:** as
+in the repository.
+
+**Screenshots to take (1280x800 or similar):**
+1. The popup connected, showing "This page" and the buttons.
+2. The popup after "Find downloads" with a checklist of items.
+3. The popup after sending, with "queued" next to each item.
+4. The extension settings page (pairing).
+5. Bystro's download list showing the received items.
+
+**Notes to reviewer:** needs the Bystro desktop app to do anything. A reviewer can run the repo's
+dev daemon instead: `cargo run --features dev-daemon --bin bystro-dev-daemon -- /tmp/bystro-data`
+prints a token to paste into the settings page. Source is plain JavaScript (no build step beyond
+copying files, `node extension/build.mjs`).
+
+## Permissions to justify
+
+| Permission | Why |
+|------------|-----|
+| `downloads` | Pause and cancel the browser's own copy of a download that Bystro takes over |
+| `activeTab`, `scripting` | When you click "Find downloads", read the links of that one tab once. No host permissions, nothing runs in the background |
+| `contextMenus` | The three right-click entries |
+| `storage` | Settings and the pairing token |
+| `notifications` | Tell you a download was or was not handed over |
+| `alarms` | Refresh the "Bystro running" badge once a minute |
+| `cookies` + optional all-sites | Only if you turn on *Send cookies to Bystro* |
+| host `http://127.0.0.1:18442/*` | The local Bystro app |
+
+## Data collection permissions declaration
+
+The manifest has `browser_specific_settings.gecko.data_collection_permissions: { "required": ["none"] }`.
+In the AMO submission form this appears as "Data collection": choose that the add-on does not
+collect or transmit data (matches the manifest). If you ever add anything that leaves the machine, change
+the manifest declaration, the policy and the listing together.
 
 ## What the privacy policy must say
 
