@@ -242,6 +242,18 @@ pub fn parse_ytdlp_json(stdout: &[u8]) -> Result<Resolved, ResolveError> {
 mod tests {
     use super::*;
 
+    /// Output captured from a real `yt-dlp -J` run (archive.org, 2026.10.21), trimmed to the
+    /// fields Bystro reads, so a change in yt-dlp's format shows up here.
+    #[test]
+    fn parses_real_ytdlp_output() {
+        let raw = include_bytes!("../tests/fixtures/ytdlp_real_archive_org.json");
+        let r = parse_ytdlp_json(raw).expect("real yt-dlp output parses");
+        assert!(r.url.starts_with("https://archive.org/download/"));
+        assert_eq!(r.name, "Big Buck Bunny.avi");
+        assert_eq!(r.size, Some(332_243_668));
+        assert!(r.headers.user_agent.is_some());
+    }
+
     #[test]
     fn page_detection() {
         assert!(is_web_page(Some("text/html; charset=utf-8"), None, "123"));
