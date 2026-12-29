@@ -10,6 +10,14 @@ an extension that started downloads, AI categorization); they have been removed 
 kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ## [Unreleased]
+- **Video pages that refuse Bystro now work through yt-dlp** (found by trying a real TikTok link):
+  a server that answers the direct check with an HTTP error (TikTok: 403) is treated as a page and
+  sent to the yt-dlp resolver; yt-dlp's `cookies` field is forwarded as a proper `Cookie` header;
+  and when the resolved media link is refused to anyone but yt-dlp's own session, yt-dlp downloads
+  the file itself. Verified once against a real TikTok video (3.5 MB), nothing else.
+- Add Download dialog: lookups wait until you stop typing, a failed lookup stays visible in the
+  dialog, and an explicit **Add anyway** button adds a link whose lookup failed.
+
 
 ### Added
 

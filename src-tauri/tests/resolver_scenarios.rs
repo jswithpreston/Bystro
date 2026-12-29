@@ -454,3 +454,95 @@ async fn fetch_meta_reports_the_real_video_via_the_resolver() {
     assert!(!m.via_resolver);
     assert_eq!(m.name, "v.mp4");
 }
+
+/// Like TikTok: every non-browser request to the page is refused with 403, the media is fine.
+async fn refusing_site(d: Arc<Vec<u8>>) -> String {
+    spawn(Arc::new(move |req: &Req| {
+        if req.path.starts_with("/cdn/") {
+            media(&d, req)
+        } else {
+            Reply {
+                status: 403,
+                headers: vec![("Content-Type", "text/plain".into())],
+                body: b"forbidden".to_vec(),
+            }
+        }
+    }))
+    .await
+}
+
+#[tokio::test]
+async fn a_page_the_server_refuses_with_403_is_still_resolved_by_ytdlp() {
+    let _g = ENV_LOCK.lock().await;
+    let d = Arc::new(data(SIZE));
+    let base = refusing_site(Arc::clone(&d)).await;
+    let env = Env::new();
+    let y = env.json_ytdlp(&format!(
+        r#"{{"url":"{base}/cdn/v.mp4","protocol":"https","title":"Refused page","ext":"mp4","filesize":{SIZE}}}"#
+    ));
+    set_resolver(Some(&y));
+
+    // the Add dialog lookup
+    let m = bystro_desktop::meta::fetch_meta(&format!("{base}/@user/video/1"))
+        .await
+        .unwrap();
+    assert_eq!(m.name, "Refused page.mp4");
+    assert!(m.via_resolver);
+
+    // the download itself
+    env.add("r", &format!("{base}/@user/video/1"));
+    assert_eq!(env.run("r").await.unwrap(), Outcome::Completed);
+    let row = env.db.get_download("r").unwrap().unwrap();
+    assert_eq!(row.name, "Refused page.mp4");
+    assert_eq!(std::fs::read(row.final_path.unwrap()).unwrap(), *d);
+}
+
+#[tokio::test]
+async fn a_refused_page_with_no_resolver_reports_both_reasons() {
+    let _g = ENV_LOCK.lock().await;
+    let base = refusing_site(Arc::new(data(SIZE))).await;
+    let env = Env::new();
+    set_resolver(None);
+
+    let err = bystro_desktop::meta::fetch_meta(&format!("{base}/@user/video/1"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("install yt-dlp"), "{err}");
+    assert!(err.contains("HTTP 403"), "{err}");
+
+    env.add("f", &format!("{base}/@user/video/1"));
+    assert!(env.run("f").await.is_err());
+    let row = env.db.get_download("f").unwrap().unwrap();
+    assert_eq!(row.status, "failed");
+    let msg = row.error.unwrap();
+    assert!(
+        msg.contains("install yt-dlp") && msg.contains("HTTP 403"),
+        "{msg}"
+    );
+    assert!(dir_is_empty(&env.dir.join("dl")));
+}
+
+/// TikTok-style: the page is refused (403) AND the resolved media link is refused for anyone but
+/// yt-dlp's own session. The lookup must still succeed (yt-dlp will download it), not error.
+#[tokio::test]
+async fn a_media_link_only_ytdlp_can_fetch_still_looks_up_fine() {
+    let _g = ENV_LOCK.lock().await;
+    let base = spawn(Arc::new(|_: &Req| Reply {
+        status: 403,
+        headers: vec![("Content-Type", "text/plain".into())],
+        body: b"forbidden".to_vec(),
+    }))
+    .await;
+    let env = Env::new();
+    let y = env.json_ytdlp(&format!(
+        r#"{{"url":"{base}/cdn/v.mp4","protocol":"https","title":"Locked clip","ext":"mp4","filesize":{SIZE}}}"#
+    ));
+    set_resolver(Some(&y));
+    let m = bystro_desktop::meta::fetch_meta(&format!("{base}/@user/video/9"))
+        .await
+        .unwrap();
+    assert_eq!(m.name, "Locked clip.mp4");
+    assert_eq!(m.size, SIZE as u64);
+    assert!(m.via_resolver && !m.supports_range);
+    assert_eq!(m.category, "videos");
+}

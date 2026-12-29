@@ -270,6 +270,39 @@ fn header_ci<'a>(map: &'a serde_json::Map<String, Value>, name: &str) -> Option<
         .and_then(|(_, v)| v.as_str())
 }
 
+const MAX_COOKIE_LEN: usize = 8192;
+
+/// yt-dlp's `cookies` field is a flattened list of Set-Cookie lines
+/// (`a=1; Domain=.x.com; Path=/; Secure; Expires=..; b=2; Domain=...`). A `Cookie` request header
+/// must carry only the `name=value` pairs, so drop the attributes.
+fn cookie_header_from_ytdlp(raw: &str) -> Option<String> {
+    const ATTRIBUTES: [&str; 8] = [
+        "domain",
+        "path",
+        "secure",
+        "expires",
+        "max-age",
+        "httponly",
+        "samesite",
+        "partitioned",
+    ];
+    let pairs: Vec<&str> = raw
+        .split(';')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .filter(|t| {
+            let name = t
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            t.contains('=') && !ATTRIBUTES.contains(&name.as_str())
+        })
+        .collect();
+    (!pairs.is_empty()).then(|| pairs.join("; "))
+}
+
 /// Parse the output of `yt-dlp -J` for a single video.
 pub fn parse_ytdlp_json(stdout: &[u8]) -> Result<Resolved, ResolveError> {
     let bad = |m: &str| ResolveError::Failed(m.to_string());
@@ -313,6 +346,13 @@ pub fn parse_ytdlp_json(stdout: &[u8]) -> Result<Resolved, ResolveError> {
         headers.referer = header_ci(h, "referer").map(str::to_string);
         headers.cookie = header_ci(h, "cookie").map(str::to_string);
     }
+    // Sites like TikTok refuse the media file without the cookies yt-dlp collected from the page.
+    // yt-dlp reports them in a separate `cookies` field ("a=1; b=2"), not in `http_headers`.
+    if headers.cookie.is_none() {
+        headers.cookie = str_field(v, "cookies")
+            .filter(|c| c.len() <= MAX_COOKIE_LEN && !c.contains(['\r', '\n', '\0']))
+            .and_then(cookie_header_from_ytdlp);
+    }
     Ok(Resolved {
         url: parsed.to_string(),
         name,
@@ -335,6 +375,41 @@ mod tests {
         assert_eq!(r.name, "Big Buck Bunny.avi");
         assert_eq!(r.size, Some(332_243_668));
         assert!(r.headers.user_agent.is_some());
+    }
+
+    /// Real `yt-dlp -J` output for a TikTok video (trimmed, cookie values replaced). TikTok's
+    /// media server answers 403 unless the `cookies` field is sent with the request.
+    #[test]
+    fn tiktok_cookies_field_becomes_the_cookie_header() {
+        let raw = include_bytes!("../tests/fixtures/ytdlp_real_tiktok_trimmed.json");
+        let r = parse_ytdlp_json(raw).expect("real tiktok output parses");
+        assert!(r.url.contains("tiktok"));
+        let c = r.headers.cookie.expect("cookies must be forwarded");
+        assert!(c.contains("ttwid=REDACTED"), "{c}");
+        // only name=value pairs: Set-Cookie attributes must not leak into the Cookie header
+        for attr in ["Domain", "Path", "Secure", "Expires"] {
+            assert!(!c.contains(attr), "{attr} leaked into {c}");
+        }
+        assert!(c.contains("tt_csrf_token=REDACTED"), "{c}");
+        assert!(r.headers.referer.is_some());
+    }
+
+    #[test]
+    fn set_cookie_style_list_keeps_only_the_pairs() {
+        assert_eq!(
+            cookie_header_from_ytdlp(
+                "a=1; Domain=.x.com; Path=/; Secure; Expires=99; b=\"q+r=\"; Domain=.x.com; HttpOnly"
+            )
+            .as_deref(),
+            Some("a=1; b=\"q+r=\"")
+        );
+        assert_eq!(cookie_header_from_ytdlp("Secure; Path=/"), None);
+    }
+
+    #[test]
+    fn cookies_with_line_breaks_are_dropped() {
+        let raw = br#"{"url":"https://cdn.example/v.mp4","protocol":"https","title":"t","ext":"mp4","cookies":"a=1\r\nX-Evil: 1"}"#;
+        assert!(parse_ytdlp_json(raw).unwrap().headers.cookie.is_none());
     }
 
     #[test]

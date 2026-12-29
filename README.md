@@ -30,7 +30,7 @@ services. Treat the rows marked "stand-in" as "designed for" until you have seen
 | --- | --- | --- |
 | Plain http(s) files (parallel, resume, limits) | local test servers, CI full-app e2e | local only |
 | Firefox extension hand-off | real headless Firefox + real daemon | yes (local) |
-| Video pages (TikTok etc.) | real yt-dlp on a local stream, one captured real yt-dlp sample | **no**: not run on TikTok or YouTube |
+| Video pages (TikTok etc.) | real yt-dlp on a local stream; **one real TikTok video** looked up and downloaded end to end (3.5 MB) | partly: one TikTok video once; not YouTube or other sites |
 | Streaming (HLS/DASH) | real yt-dlp + ffmpeg on a local stream | **no** |
 | Google Drive, Dropbox, OneDrive, MediaFire | hand-written approximations of their pages | **no**: sites change often |
 | Mega | scripted stand-in for megatools | **no** |

@@ -178,6 +178,18 @@ fn header_string(res: &reqwest::Response, name: reqwest::header::HeaderName) -> 
 }
 
 /// Determine size and range support from the server: HEAD first, then `Range: bytes=0-0`.
+/// When the server refuses our direct check with an HTTP error (TikTok answers 403 to anything
+/// that is not a browser), return a stand-in "web page" probe so the link goes to the yt-dlp
+/// resolver instead of failing outright. `None` for other errors (network down, timeout...).
+pub fn refusal_as_page(err: &anyhow::Error, url: &str) -> Option<Probe> {
+    let text = format!("{err:#}");
+    text.contains("server returned HTTP ").then(|| Probe {
+        final_url: url.to_string(),
+        content_type: Some("text/html".to_string()),
+        ..Probe::default()
+    })
+}
+
 pub async fn probe(client: &reqwest::Client, url: &str) -> Result<Probe> {
     let mut p = Probe {
         final_url: url.to_string(),
@@ -526,9 +538,21 @@ impl DownloadTask {
             }
         }
 
+        // If the server refuses the direct check (HTTP 403 etc.), the link may still be a video
+        // page that yt-dlp can open: remember the refusal and let the page flow below try.
+        let mut refusal: Option<String> = None;
         let mut probe = tokio::select! {
             _ = cancel.cancelled() => return Ok(Outcome::Paused),
-            p = probe_fn(&client, &row.url) => p?,
+            p = probe_fn(&client, &row.url) => match p {
+                Ok(p) => p,
+                Err(e) => match refusal_as_page(&e, &row.url) {
+                    Some(page) => {
+                        refusal = Some(format!("{e:#}"));
+                        page
+                    }
+                    None => return Err(e),
+                },
+            },
         };
 
         // A streaming manifest (HLS/DASH) is not a file either: yt-dlp downloads and joins it.
@@ -563,25 +587,47 @@ impl DownloadTask {
                     let mut ctx = self.request_context.clone();
                     ctx.merge(&r.headers);
                     client = Arc::new(build_client_with(ctx.headers())?);
-                    db.set_resolved(&self.id, &r.url, &r.name)?;
-                    db.log(&format!(
-                        "Download [{}] resolved to a media file: {}",
-                        self.id, r.name
-                    ))
-                    .ok();
-                    row.url = r.url;
-                    row.name = r.name;
-                    probe = tokio::select! {
+                    let media_probe = tokio::select! {
                         _ = cancel.cancelled() => return Ok(Outcome::Paused),
-                        p = probe_fn(&client, &row.url) => p?,
+                        p = probe_fn(&client, &r.url) => p,
                     };
+                    match media_probe {
+                        Err(e) => {
+                            // Some sites (TikTok) only serve the media link to yt-dlp's own
+                            // session. Bystro cannot fetch it, so yt-dlp downloads it instead.
+                            db.log(&format!(
+                                "Download [{}]: Bystro could not fetch the media link itself ({e:#}); yt-dlp will download it",
+                                self.id
+                            ))
+                            .ok();
+                            if row.name.trim().is_empty() {
+                                row.name = r.name;
+                                db.set_name(&self.id, &row.name)?;
+                            }
+                            return self.hand_to_ytdlp(&row, db, cancel).await;
+                        }
+                        Ok(p) => {
+                            db.set_resolved(&self.id, &r.url, &r.name)?;
+                            db.log(&format!(
+                                "Download [{}] resolved to a media file: {}",
+                                self.id, r.name
+                            ))
+                            .ok();
+                            row.url = r.url;
+                            row.name = r.name;
+                            probe = p;
+                        }
+                    }
                     self.looks_like_page(&probe, &row.url).then(|| {
                         "yt-dlp returned another web page instead of a media file".to_string()
                     })
                 }
                 Err(e) => Some(e.user_message()),
             };
-            if let Some(msg) = msg {
+            if let Some(mut msg) = msg {
+                if let Some(r) = &refusal {
+                    msg = format!("{msg} (the server also refused a direct download: {r})");
+                }
                 db.set_failed(&self.id, &msg)?;
                 db.log(&format!("Download [{}] failed: {msg}", self.id))
                     .ok();

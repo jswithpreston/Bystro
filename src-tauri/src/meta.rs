@@ -145,10 +145,22 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
         client = build_client_with(s.headers.headers()).map_err(|e| e.to_string())?;
         site_name = s.name.map(|n| sanitize_filename(&n));
     }
-    let p = tokio::time::timeout(Duration::from_secs(15), probe(&client, url.as_str()))
+    // A server that refuses the direct check (TikTok: HTTP 403) may still be a video page yt-dlp
+    // can open, so a refusal is treated as "a web page" and sent to the resolver below.
+    let mut refusal: Option<String> = None;
+    let p = match tokio::time::timeout(Duration::from_secs(15), probe(&client, url.as_str()))
         .await
         .map_err(|_| "Timed out contacting the server".to_string())?
-        .map_err(|e| format!("{e:#}"))?;
+    {
+        Ok(p) => p,
+        Err(e) => match crate::download_engine::refusal_as_page(&e, url.as_str()) {
+            Some(page) => {
+                refusal = Some(format!("{e:#}"));
+                page
+            }
+            None => return Err(format!("{e:#}")),
+        },
+    };
 
     if resolver::is_stream_manifest(p.content_type.as_deref(), &p.final_url) {
         let stem =
@@ -178,10 +190,13 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
         &name,
     ) {
         // A web page: never present it as a file. Ask yt-dlp for the real media.
-        let r = match resolver::resolve_media(url.as_str())
-            .await
-            .map_err(|e| e.user_message())?
-        {
+        let r = match resolver::resolve_media(url.as_str()).await.map_err(|e| {
+            let msg = e.user_message();
+            match &refusal {
+                Some(r) => format!("{msg} (the server also refused a direct check: {r})"),
+                None => msg,
+            }
+        })? {
             resolver::Media::Direct(r) => r,
             resolver::Media::Streaming { title } => {
                 // Only HLS/DASH: yt-dlp will do the download itself; the size is unknown.
@@ -195,10 +210,21 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
             }
         };
         let client = build_client_with(r.headers.headers()).map_err(|e| e.to_string())?;
-        let rp = tokio::time::timeout(Duration::from_secs(15), probe(&client, &r.url))
-            .await
-            .map_err(|_| "Timed out contacting the media server".to_string())?
-            .map_err(|e| format!("{e:#}"))?;
+        let rp = match tokio::time::timeout(Duration::from_secs(15), probe(&client, &r.url)).await {
+            Ok(Ok(rp)) => rp,
+            // Bystro cannot fetch this media link itself (TikTok serves it only to yt-dlp's own
+            // session), so yt-dlp will do the download: show what yt-dlp told us.
+            _ => {
+                let category = categorize(&r.name, "").to_string();
+                return Ok(Meta {
+                    size: r.size.unwrap_or(0),
+                    supports_range: false,
+                    category,
+                    name: r.name,
+                    via_resolver: true,
+                });
+            }
+        };
         if resolver::is_web_page(
             rp.content_type.as_deref(),
             rp.content_disposition.as_deref(),

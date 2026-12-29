@@ -1,0 +1,15 @@
+{
+ "url": "https://v19-webapp-prime.tiktok.com/video/tos/alisg/tos-alisg-pve-0037/ooYDcBLmIw4mLMranDEX5AiriPAlIhm4kiQgA/?redacted=1",
+ "protocol": "https",
+ "title": "\"I let myself think I understood her, an",
+ "ext": "mp4",
+ "filesize": 3694336,
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "Referer": "https://www.tiktok.com/@krxnk.aep/video/7712603400126467329"
+ },
+ "cookies": "ttwid=REDACTED; Domain=REDACTED; Path=REDACTED; Secure=REDACTED; Expires=REDACTED; tt_csrf_token=REDACTED; Domain=REDACTED; Path=REDACTED; Secure=REDACTED; tt_chain_token=REDACTED; Domain=REDACTED; Path=REDACTED; Secure=REDACTED; Expires=REDACTED"
+}
