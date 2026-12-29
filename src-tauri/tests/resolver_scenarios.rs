@@ -315,19 +315,25 @@ async fn failing_case(json_or_script: &str, is_script: bool) -> String {
 }
 
 #[tokio::test]
-async fn hls_only_result_is_a_clear_error() {
+async fn hls_only_result_is_handed_to_ytdlp_as_the_downloader() {
+    // Streaming-only pages are no longer refused: the row becomes an External download and
+    // yt-dlp itself runs. This fake yt-dlp prints the -J JSON for every call and writes no
+    // file, so the run ends with "produced no file"; the real flow is in external_tools.rs.
     let _g = ENV_LOCK.lock().await;
-    let msg = failing_case(
+    let d = Arc::new(data(SIZE));
+    let base = site(d, Default::default()).await;
+    let env = Env::new();
+    let y = env.json_ytdlp(
         r#"{"url":"https://cdn.example/v.m3u8","protocol":"m3u8_native","title":"t","ext":"mp4"}"#,
-        false,
-    )
-    .await;
-    assert!(
-        msg.contains(
-            "this site only offers streaming (HLS/DASH) formats, which Bystro cannot download yet"
-        ),
-        "{msg}"
     );
+    set_resolver(Some(&y));
+    env.add("a", &format!("{base}/video/123"));
+    let err = env.run("a").await.unwrap_err();
+    assert!(format!("{err:#}").contains("produced no file"), "{err:#}");
+    let row = env.db.get_download("a").unwrap().unwrap();
+    assert_eq!(row.kind, "external");
+    assert_eq!(row.name, "t.mp4");
+    assert!(dir_is_empty(&env.dir.join("dl")));
 }
 
 #[tokio::test]

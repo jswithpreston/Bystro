@@ -121,13 +121,55 @@ page, then downloads that file with the usual parallel engine.
   (Bystro also looks in `~/.local/bin`). Without it, such a link fails with a message that says so.
 - **What works:** sites where yt-dlp can return one direct file over http(s) with audio and video together.
   The Add Download dialog shows the real name and size and the note "Resolved with yt-dlp".
-- **What does not work yet:** sites that only offer streaming formats (HLS/DASH). Bystro reports
-  "this site only offers streaming (HLS/DASH) formats, which Bystro cannot download yet".
+- **Streaming-only sites** (HLS/DASH) are handled by the next section.
 - **Resume:** the media address is saved, but the headers yt-dlp supplied are kept in memory only, so a
   resume after restarting Bystro may be refused by the site; retry the download to resolve it again.
-- **Status:** tested only against a fake yt-dlp, never against real TikTok or YouTube.
+- **Status:** the direct-file path is tested against a fake yt-dlp; never against real TikTok or YouTube.
 - **Legal:** only download content you have the right to download. You are responsible for following
   the terms of the site and the law where you live.
+
+---
+
+## Streaming videos
+
+Many sites only publish a video as a stream (HLS `.m3u8` or DASH `.mpd`), as many small pieces
+that must be joined. Bystro cannot range-download those, so it lets **yt-dlp** do the whole
+download and join the pieces with **ffmpeg** into one `.mp4`.
+
+- **Tools needed:** `yt-dlp` and `ffmpeg` (`sudo dnf install yt-dlp ffmpeg`, or `sudo apt install ffmpeg`
+  plus `pipx install yt-dlp`). Without them the download fails with a message that says what to install.
+- **What triggers it:** a link to a `.m3u8`/`.mpd` manifest, or a web page where yt-dlp finds only
+  streaming formats. The Add Download dialog shows the video title and no size (it is not known up front).
+- **Progress, pause and resume:** progress comes from yt-dlp (the total is an estimate). Pause stops
+  yt-dlp and keeps the pieces already fetched; Resume runs yt-dlp again and it continues from them.
+- **Speed limit:** the global limit is passed to yt-dlp when it starts (`--limit-rate`); changing the
+  limit while a streaming download runs takes effect on the next pause and resume.
+- **Not carried over:** browser cookies and headers are not passed to yt-dlp, so pages that need a login do
+  not work this way. yt-dlp ignores your own yt-dlp config file when run by Bystro.
+- **Status:** tested for real here with a tiny HLS stream made by ffmpeg and served from the local machine
+  (see `src-tauri/tests/external_tools.rs`). Real streaming sites were not tried.
+
+---
+
+## File-sharing links
+
+Share-page links are turned into the real file address, then downloaded by the normal parallel engine
+(so resume, the speed limit and hash checks still work).
+
+| Site | Links understood | How |
+|---|---|---|
+| Google Drive | `drive.google.com/file/d/ID/view`, `open?id=ID`, `uc?id=ID` | Follows the "can't scan for viruses" confirmation page. Private files fail with "sign in required". Folders, Docs, Sheets and Slides are not supported. |
+| Dropbox | `dropbox.com/s/...`, `/scl/fi/...?rlkey=...` | `dl=0` becomes `dl=1`. Folder links arrive as a zip. |
+| OneDrive (personal) | `1drv.ms/...`, `onedrive.live.com/...` | Uses OneDrive's public share API. Work or school (SharePoint) links are not supported. |
+| MediaFire | `mediafire.com/file/...` | Reads the Download button on the page. Password-protected files are not supported. |
+| Mega | `mega.nz` / `mega.co.nz` file and folder links | Needs `megatools` (`sudo dnf install megatools` / `sudo apt install megatools`). A folder arrives as a folder. |
+
+**Honest limits.** These sites change their pages often and Bystro was written without access to them. The
+code was tested only against hand-written approximations of their pages served from a local test server
+(fixtures in `src-tauri/tests/fixtures/sites/`), so **behaviour on the real sites is unverified** and may
+break when a site changes. Mega was tested only with a scripted stand-in for megatools (the real megatools
+program was only checked on a malformed link); real Mega downloads were never run. If a link fails, open
+an issue with the error text.
 
 ---
 

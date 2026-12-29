@@ -258,6 +258,18 @@ impl Database {
             })
     }
 
+    /// Progress of a download run by a helper program (no segments). `total` is only
+    /// written when known (non-zero), so an estimate never shrinks to 0.
+    pub fn update_progress(&self, id: &str, downloaded: u64, total: u64) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET downloaded_bytes = ?1,
+                total_size = CASE WHEN ?2 > 0 THEN ?2 ELSE total_size END
+             WHERE id = ?3 AND (downloaded_bytes != ?1 OR (?2 > 0 AND total_size != ?2))",
+            params![downloaded, total, id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_total_size(&self, id: &str, total_size: u64) -> SqlResult<()> {
         self.conn().execute(
             "UPDATE downloads SET total_size = ?1 WHERE id = ?2",

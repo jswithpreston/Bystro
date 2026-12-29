@@ -24,6 +24,15 @@ Bystro is a local desktop app. The main trust boundaries are:
   timeout, and only the resulting http(s) URL, a sanitized file name and the User-Agent, Referer and
   Cookie headers are used. yt-dlp itself fetches the page, so keep it updated.
 
+- **Helper programs** (`yt-dlp`, `ffmpeg` through it, `megatools`) run as your user, never through a shell.
+  Every argument is an array element and the link comes after `--`, so a link cannot become an option.
+  yt-dlp is started with `--ignore-config` so a config file cannot add `--exec`. Helpers work in a private
+  folder under Bystro's temp directory; whatever they produce is renamed through the file-name sanitizer,
+  moved to a unique name inside the save directory, and their output text is only parsed for numbers and
+  shown (shortened) in error messages. Pause terminates the helper's whole process group. A malicious
+  site or Mega share can still make these tools fetch and parse hostile data, so keep them updated.
+- **File-sharing resolvers** only follow a confirmation form or download button whose target stays on the
+  site's own domains, cap page size, and use timeouts. Cookies set by the site are held in memory only.
 - Anything running as your user can read the pairing token file in the app data directory.
 - Downloads from private or loopback addresses are allowed, because downloading from a LAN
   server is a legitimate use. Bystro does not block them.

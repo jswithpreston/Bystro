@@ -13,6 +13,7 @@ pub mod resolver;
 pub mod rpc_daemon;
 pub mod security;
 pub mod segment_allocator;
+pub mod sites;
 pub mod sqlite_db;
 pub mod state;
 pub mod tcp_worker;

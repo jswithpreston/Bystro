@@ -13,6 +13,19 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ### Added
 
+- **Streaming-only videos**: HLS/DASH manifests and pages that only offer streaming formats are
+  downloaded by yt-dlp (joined by ffmpeg) through the new external backend (`delegated.rs`), with
+  progress, pause/resume (partials kept), a speed limit passed as `--limit-rate`, and the result
+  moved into the save directory. Previously such pages were refused. Verified with the real yt-dlp
+  and ffmpeg against a locally generated HLS stream; not against real streaming sites.
+- **File-sharing links** (`sites.rs`): Google Drive (including the virus-scan confirmation page),
+  Dropbox, OneDrive (personal) and MediaFire links are resolved to the direct file and downloaded by
+  the normal range engine. Tested only against hand-written approximations of the sites' pages;
+  real-site behaviour is unverified and these sites change often.
+- **Mega via megatools**: `mega.nz` / `mega.co.nz` file and folder links run `megatools dl`
+  (`BYSTRO_MEGATOOLS` overrides the program). Without megatools the link is refused with an install
+  hint. Tested only with a scripted stand-in; real Mega was never contacted.
+- yt-dlp is now started with `--ignore-config`.
 - **Web-page guard**: a link that answers with an HTML page (no `attachment` disposition, name
   not ending in .html/.htm/.xhtml) is no longer saved as if it were the file.
 - **Video-page resolver** (`resolver.rs`): when the guard triggers, Bystro asks the optional

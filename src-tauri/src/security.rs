@@ -49,6 +49,18 @@ pub fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+/// Is this a Mega (mega.nz / mega.co.nz) link? These are downloaded with `megatools`.
+pub fn is_mega_url(url: &reqwest::Url) -> bool {
+    matches!(
+        url.host_str().map(str::to_ascii_lowercase).as_deref(),
+        Some("mega.nz" | "www.mega.nz" | "mega.co.nz" | "www.mega.co.nz")
+    )
+}
+
+/// Shown when a Mega link is added and `megatools` is not installed.
+pub const MEGA_MISSING_MESSAGE: &str =
+    "Mega links need megatools (sudo dnf install megatools / sudo apt install megatools).";
+
 /// What a user may paste into Bystro, after validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
@@ -84,6 +96,15 @@ pub fn validate_source(raw: &str) -> Result<Source, String> {
     match url.scheme() {
         "http" | "https" => {
             let url = validate_url(t)?;
+            if is_mega_url(&url) {
+                if crate::delegated::megatools_path().is_none() {
+                    return Err(MEGA_MISSING_MESSAGE.to_string());
+                }
+                return Ok(Source {
+                    kind: Kind::External,
+                    url: url.to_string(),
+                });
+            }
             let kind = if url.path().to_ascii_lowercase().ends_with(".torrent") {
                 Kind::Torrent
             } else {

@@ -20,7 +20,7 @@ pub struct Meta {
     pub via_resolver: bool,
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -125,12 +125,32 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
             via_resolver: false,
         });
     }
-    let url = validate_url(&source.url)?;
-    let client = build_client().map_err(|e| e.to_string())?;
+    let mut url = validate_url(&source.url)?;
+    let mut client = build_client().map_err(|e| e.to_string())?;
+    // File-sharing links (Drive, Dropbox, OneDrive, MediaFire) become a direct file URL first.
+    let mut site_name = None;
+    if let Some(s) = crate::sites::resolve(url.as_str(), &Default::default()).await? {
+        url = validate_url(&s.url)?;
+        client = build_client_with(s.headers.headers()).map_err(|e| e.to_string())?;
+        site_name = s.name.map(|n| sanitize_filename(&n));
+    }
     let p = tokio::time::timeout(Duration::from_secs(15), probe(&client, url.as_str()))
         .await
         .map_err(|_| "Timed out contacting the server".to_string())?
         .map_err(|e| format!("{e:#}"))?;
+
+    if resolver::is_stream_manifest(p.content_type.as_deref(), &p.final_url) {
+        let stem =
+            name_from_url(&reqwest::Url::parse(&p.final_url).unwrap_or_else(|_| url.clone()));
+        let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(&stem);
+        return Ok(Meta {
+            name: sanitize_filename(&format!("{stem}.mp4")),
+            size: 0,
+            supports_range: false,
+            category: "videos".to_string(),
+            via_resolver: true,
+        });
+    }
 
     let page_url = reqwest::Url::parse(&p.final_url).unwrap_or_else(|_| url.clone());
     let name = p
@@ -138,6 +158,7 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
         .as_deref()
         .and_then(parse_content_disposition)
         .map(|n| sanitize_filename(&n))
+        .or(site_name)
         .unwrap_or_else(|| name_from_url(&page_url));
 
     if resolver::is_web_page(
@@ -146,9 +167,22 @@ pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
         &name,
     ) {
         // A web page: never present it as a file. Ask yt-dlp for the real media.
-        let r = resolver::resolve(url.as_str())
+        let r = match resolver::resolve_media(url.as_str())
             .await
-            .map_err(|e| e.user_message())?;
+            .map_err(|e| e.user_message())?
+        {
+            resolver::Media::Direct(r) => r,
+            resolver::Media::Streaming { title } => {
+                // Only HLS/DASH: yt-dlp will do the download itself; the size is unknown.
+                return Ok(Meta {
+                    name: sanitize_filename(&format!("{title}.mp4")),
+                    size: 0,
+                    supports_range: false,
+                    category: "videos".to_string(),
+                    via_resolver: true,
+                });
+            }
+        };
         let client = build_client_with(r.headers.headers()).map_err(|e| e.to_string())?;
         let rp = tokio::time::timeout(Duration::from_secs(15), probe(&client, &r.url))
             .await

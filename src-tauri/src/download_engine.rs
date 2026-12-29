@@ -6,7 +6,7 @@ use crate::rate_limit::RateLimiter;
 use crate::resolver;
 use crate::security::{sanitize_filename, unique_path};
 use crate::segment_allocator::{SegmentAllocator, SegmentRange};
-use crate::sqlite_db::Database;
+use crate::sqlite_db::{Database, DbDownloadItem};
 use crate::tcp_worker::{is_file_changed, parse_content_range, TcpWorker, WorkerEnd};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine as _;
@@ -469,6 +469,22 @@ impl DownloadTask {
         )
     }
 
+    /// Switch this download to the external backend (yt-dlp does the transfer) and run it.
+    async fn hand_to_ytdlp(
+        &self,
+        row: &DbDownloadItem,
+        db: &Database,
+        cancel: CancellationToken,
+    ) -> Result<Outcome> {
+        db.set_kind(&self.id, crate::kind::Kind::External)?;
+        db.log(&format!(
+            "Download [{}] is a streaming video; yt-dlp will download it",
+            self.id
+        ))
+        .ok();
+        crate::delegated::run(self, row, db, cancel).await
+    }
+
     pub fn part_path(&self) -> PathBuf {
         self.temp_dir.join(format!("{}.part", self.id))
     }
@@ -481,19 +497,69 @@ impl DownloadTask {
         let part = self.part_path();
 
         let mut client = Arc::new(build_client_with(self.request_context.headers())?);
+
+        // File-sharing links (Drive, Dropbox, OneDrive, MediaFire) are turned into the direct
+        // file URL first. The stored URL stays the share link; it is resolved again on resume.
+        let shared = tokio::select! {
+            _ = cancel.cancelled() => return Ok(Outcome::Paused),
+            r = crate::sites::resolve(&row.url, &self.request_context) => r,
+        };
+        match shared {
+            Ok(Some(s)) => {
+                let mut ctx = self.request_context.clone();
+                ctx.merge(&s.headers);
+                client = Arc::new(build_client_with(ctx.headers())?);
+                if row.name.trim().is_empty() {
+                    if let Some(n) = s.name.as_deref().map(sanitize_filename) {
+                        row.name = n;
+                        db.set_name(&self.id, &row.name)?;
+                    }
+                }
+                row.url = s.url;
+            }
+            Ok(None) => {}
+            Err(msg) => {
+                db.set_failed(&self.id, &msg)?;
+                db.log(&format!("Download [{}] failed: {msg}", self.id))
+                    .ok();
+                return Err(anyhow!(msg));
+            }
+        }
+
         let mut probe = tokio::select! {
             _ = cancel.cancelled() => return Ok(Outcome::Paused),
             p = probe_fn(&client, &row.url) => p?,
         };
 
+        // A streaming manifest (HLS/DASH) is not a file either: yt-dlp downloads and joins it.
+        if resolver::is_stream_manifest(probe.content_type.as_deref(), &probe.final_url) {
+            if row.name.trim().is_empty() {
+                let leaf = crate::security::name_from_url(
+                    &reqwest::Url::parse(&probe.final_url).unwrap_or_else(|_| {
+                        reqwest::Url::parse("http://invalid.invalid/video").expect("static url")
+                    }),
+                );
+                let stem = leaf.rsplit_once('.').map(|(s, _)| s).unwrap_or(&leaf);
+                row.name = sanitize_filename(&format!("{stem}.mp4"));
+                db.set_name(&self.id, &row.name)?;
+            }
+            return self.hand_to_ytdlp(&row, db, cancel).await;
+        }
+
         // A web page is not a file. Try to find the real media behind it, or fail clearly.
         if self.looks_like_page(&probe, &row.url) {
             let resolved = tokio::select! {
                 _ = cancel.cancelled() => return Ok(Outcome::Paused),
-                r = resolver::resolve(&row.url) => r,
+                r = resolver::resolve_media(&row.url) => r,
             };
             let msg = match resolved {
-                Ok(r) => {
+                Ok(resolver::Media::Streaming { title }) => {
+                    // The page only offers HLS/DASH: yt-dlp downloads it itself.
+                    row.name = sanitize_filename(&format!("{title}.mp4"));
+                    db.set_name(&self.id, &row.name)?;
+                    return self.hand_to_ytdlp(&row, db, cancel).await;
+                }
+                Ok(resolver::Media::Direct(r)) => {
                     let mut ctx = self.request_context.clone();
                     ctx.merge(&r.headers);
                     client = Arc::new(build_client_with(ctx.headers())?);

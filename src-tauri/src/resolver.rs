@@ -91,7 +91,7 @@ fn timeout() -> Duration {
         .unwrap_or(DEFAULT_TIMEOUT)
 }
 
-fn candidates() -> Vec<PathBuf> {
+pub(crate) fn candidates() -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("BYSTRO_YTDLP").filter(|p| !p.is_empty()) {
         return vec![PathBuf::from(p)];
     }
@@ -115,7 +115,7 @@ fn short(s: &str) -> String {
 /// Resolve a web page URL to a direct media file with yt-dlp.
 pub async fn resolve(page_url: &str) -> Result<Resolved, ResolveError> {
     for bin in candidates() {
-        match run(&bin, page_url, timeout()).await {
+        match run(&bin, page_url, timeout(), true).await {
             Err(RunError::Missing) => continue,
             Err(RunError::Other(m)) => return Err(ResolveError::Failed(m)),
             Ok(stdout) => return parse_ytdlp_json(&stdout),
@@ -124,23 +124,106 @@ pub async fn resolve(page_url: &str) -> Result<Resolved, ResolveError> {
     Err(ResolveError::NotInstalled)
 }
 
+/// What a web page offers.
+#[derive(Debug)]
+pub enum Media {
+    /// One progressive file Bystro's range engine can download.
+    Direct(Resolved),
+    /// Only HLS/DASH (or separate streams) exist: yt-dlp itself must do the download.
+    Streaming { title: String },
+}
+
+/// Like `resolve`, but a page that only offers streaming formats is not an error: it is
+/// reported as `Media::Streaming` so the caller can hand the page to yt-dlp as downloader.
+pub async fn resolve_media(page_url: &str) -> Result<Media, ResolveError> {
+    for bin in candidates() {
+        let first = match run(&bin, page_url, timeout(), true).await {
+            Err(RunError::Missing) => continue,
+            Ok(stdout) => parse_ytdlp_json(&stdout).map_err(|e| (e, stdout)),
+            Err(RunError::Other(m)) => Err((ResolveError::Failed(m), Vec::new())),
+        };
+        let (err, stdout) = match first {
+            Ok(r) => return Ok(Media::Direct(r)),
+            Err(x) => x,
+        };
+        let streaming_only = match &err {
+            ResolveError::Failed(m) => m == HLS_MESSAGE || m.contains("format is not available"),
+            ResolveError::NotInstalled => false,
+        };
+        if !streaming_only {
+            return Err(err);
+        }
+        // Ask again without the progressive-only selector to learn the title.
+        let json = if stdout.is_empty() {
+            match run(&bin, page_url, timeout(), false).await {
+                Ok(j) => j,
+                Err(RunError::Other(m)) => return Err(ResolveError::Failed(m)),
+                Err(RunError::Missing) => continue,
+            }
+        } else {
+            stdout
+        };
+        return streaming_title(&json).map(|title| Media::Streaming { title });
+    }
+    Err(ResolveError::NotInstalled)
+}
+
+/// The title from `yt-dlp -J` output, when the page has something downloadable.
+pub fn streaming_title(stdout: &[u8]) -> Result<String, ResolveError> {
+    let root: Value = serde_json::from_slice(stdout)
+        .map_err(|_| ResolveError::Failed("it returned output Bystro cannot read".into()))?;
+    let v = root
+        .get("entries")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .unwrap_or(&root);
+    if v.get("formats").and_then(Value::as_array).is_none() && str_field(v, "url").is_none() {
+        return Err(ResolveError::Failed(
+            "it did not find a downloadable file".into(),
+        ));
+    }
+    Ok(str_field(v, "title").unwrap_or("video").to_string())
+}
+
+/// Is this response a streaming manifest (HLS `.m3u8` or DASH `.mpd`) rather than a file?
+pub fn is_stream_manifest(content_type: Option<&str>, url: &str) -> bool {
+    let ct = content_type
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if ct.contains("mpegurl") || ct == "application/dash+xml" {
+        return true;
+    }
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        let p = u.path().to_ascii_lowercase();
+        p.ends_with(".m3u8") || p.ends_with(".mpd")
+    })
+}
+
 enum RunError {
     Missing,
     Other(String),
 }
 
-async fn run(bin: &PathBuf, page_url: &str, limit: Duration) -> Result<Vec<u8>, RunError> {
-    let child = Command::new(bin)
-        .args([
-            "--no-playlist",
-            "--no-warnings",
-            "--no-progress",
-            "-J",
-            "-f",
-            FORMAT_SELECTOR,
-            "--",
-            page_url,
-        ])
+async fn run(
+    bin: &PathBuf,
+    page_url: &str,
+    limit: Duration,
+    with_selector: bool,
+) -> Result<Vec<u8>, RunError> {
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "--ignore-config",
+        "--no-playlist",
+        "--no-warnings",
+        "--no-progress",
+        "-J",
+    ]);
+    if with_selector {
+        cmd.args(["-f", FORMAT_SELECTOR]);
+    }
+    let child = cmd
+        .args(["--", page_url])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

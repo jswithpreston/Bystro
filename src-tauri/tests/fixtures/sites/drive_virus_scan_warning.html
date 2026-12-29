@@ -1,0 +1,14 @@
+<!-- HAND-WRITTEN APPROXIMATION of Google Drive's "can't scan this file for viruses" page.
+     NOT captured from the real site. Real-site behaviour is unverified and Google changes
+     this page often. {BASE} is replaced by the test server's address. -->
+<!DOCTYPE html><html><head><title>Google Drive - Virus scan warning</title></head>
+<body><div class="uc-main"><p>Google Drive can't scan this file for viruses.</p>
+<p><span class="uc-name-size"><a href="/open?id=FILEID">big-archive.bin</a> (1.0G)</span> is too large for Google to scan for viruses. Would you still like to download this file?</p>
+<form id="download-form" action="{BASE}/download" method="get">
+<input type="submit" id="uc-download-link" value="Download anyway">
+<input type="hidden" name="id" value="FILEID">
+<input type="hidden" name="export" value="download">
+<input type="hidden" name="authuser" value="0">
+<input type="hidden" name="confirm" value="t">
+<input type="hidden" name="uuid" value="3f2a-test-uuid">
+</form></div></body></html>

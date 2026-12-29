@@ -29,6 +29,8 @@
 | `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
 | `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
 | `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
+| `delegated.rs` | External backend: runs `yt-dlp` (streaming videos) or `megatools dl` (Mega) as the downloader, parses progress, pause = terminate, resume = rerun |
+| `sites.rs` | File-sharing link resolvers (Google Drive, Dropbox, OneDrive, MediaFire) that yield a direct file URL for the range engine |
 | `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
 | `sqlite_db.rs` | Persistence and embedded migrations |
 | `commands.rs`, `progress.rs`, `dto.rs`, `state.rs` | Tauri commands, progress events, UI-facing types, shared state |
@@ -46,6 +48,24 @@ updated (`Database::set_resolved`: url and name), the resolver's User-Agent / Re
 merged into the request context, the direct URL is probed again and the download continues as usual.
 On failure the row becomes `failed` with a human message. `meta::fetch_meta` runs the same logic for
 the Add Download dialog and sets `viaResolver`. HLS/DASH results are rejected.
+
+## Streaming videos, share links and Mega
+
+Order inside `DownloadTask::execute`: (1) `sites::resolve` rewrites a share link to a direct URL in memory
+(the stored URL stays the share link and is resolved again on resume; cookies the site set are merged into
+the request context); (2) the probe; (3) if the response is a streaming manifest (`application/vnd.apple.mpegurl`,
+`application/dash+xml`, or a `.m3u8`/`.mpd` path) the row is switched to `Kind::External` and
+`delegated::run` takes over; (4) if it is a web page, `resolver::resolve_media` asks yt-dlp: a direct
+progressive file continues in the range engine, a streaming-only result also goes to `delegated::run`.
+
+`delegated::run` picks the helper from the URL (Mega host: megatools, otherwise yt-dlp), runs it with an
+argument array in its own process group, working in `<temp>/<id>/`, and reads its output lines
+(yt-dlp: `--progress-template download:%(progress)j` JSON; megatools: the percentage and `X of Y` text,
+parsed leniently because that format is undocumented). Cancel sends SIGTERM to the group (SIGKILL after 3 s)
+and returns `Paused` with the partial files kept. On success the produced file or folder is moved into the
+save directory with a unique, sanitized name and the row is completed (SHA-256 for single files).
+`security::validate_source` routes Mega hosts to `Kind::External` and refuses them when megatools is missing.
+Test knobs: `BYSTRO_YTDLP`, `BYSTRO_MEGATOOLS`, `BYSTRO_SITES_TEST_HOSTS` (makes a local server play a site).
 
 ## Data flow of a browser download
 
