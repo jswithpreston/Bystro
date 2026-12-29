@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Plus, RefreshCw } from "lucide-react";
+import { Download, FileDown, Plus, RefreshCw } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "../api";
 import { formatSize } from "../format";
 import type { DownloadItem } from "../types";
@@ -109,6 +110,20 @@ export function AddDownloadModal({
         connectionsCount,
       });
       onCreated(id);
+    } catch (err) {
+      onError(err);
+    }
+  };
+
+  const handleOpenTorrent = async () => {
+    try {
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Torrent", extensions: ["torrent"] }],
+      });
+      if (typeof picked !== "string" || !picked) return; // dialog cancelled
+      onCreated(await api.addTorrentFile(picked));
     } catch (err) {
       onError(err);
     }
@@ -260,6 +275,13 @@ export function AddDownloadModal({
         </div>
 
         <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-zinc-900">
+          <button
+            type="button"
+            onClick={handleOpenTorrent}
+            className="mr-auto px-4 py-2 bg-zinc-900 hover:bg-zinc-850 text-zinc-300 rounded text-xs font-sans font-medium flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            <FileDown className="w-4 h-4" aria-hidden="true" /> Open .torrent file
+          </button>
           <button
             onClick={onClose}
             className="px-4 py-2 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-zinc-200 rounded text-xs font-sans font-medium cursor-pointer transition-colors"

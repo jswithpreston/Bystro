@@ -131,6 +131,31 @@ page, then downloads that file with the usual parallel engine.
 
 ---
 
+## Torrents and magnet links
+
+Bystro downloads `magnet:` links, `.torrent` URLs (http/https) and local `.torrent` files with the
+built-in [librqbit](https://github.com/ikatson/rqbit) client. Nothing extra to install.
+
+- **Add one:** paste a magnet link or a `.torrent` URL in Add Download, or press "Open .torrent file".
+  When Bystro is your default handler (the packaged `.desktop` file declares `x-scheme-handler/magnet`
+  and `application/x-bittorrent`), clicking a magnet link or opening a `.torrent` adds it, also while
+  Bystro is already running.
+- **Metadata:** a magnet first shows "Fetching torrent metadata..."; if no peer provides it within
+  3 minutes the download fails with a clear message.
+- **Result:** one file, or a folder for a multi-file torrent, in your save folder. Data is written to a
+  hidden `.bystro-torrent-<id>` folder first and moved into place when complete. Pause keeps it; resume
+  hash-checks what is there and continues; delete removes it. The global speed limit applies.
+- **No seeding:** when a torrent finishes Bystro removes it from the engine, so nothing is uploaded
+  afterwards. While downloading, BitTorrent still exchanges pieces with the peers it is connected to.
+- **Untrusted names:** a torrent whose file names contain `..`, separators, NUL or empty parts is refused
+  before anything is written.
+- **Status:** tested with local seeds on 127.0.0.1 only (no DHT, no trackers). Real swarms, DHT and
+  trackers have not been tested.
+- **Legal:** only download what you have the right to download. You are responsible for following the
+  law where you live.
+
+---
+
 ## 🏗️ Project Structure
 
 ```

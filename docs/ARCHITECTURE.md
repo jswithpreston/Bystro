@@ -29,6 +29,7 @@
 | `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
 | `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
 | `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
+| `torrent.rs` | Torrent and magnet downloads on one librqbit `Session` (no session persistence; the database is the source of truth). Metadata is validated before any write, data goes to `<save dir>/.bystro-torrent-<id>` and is moved into place on completion; the torrent is removed from the session at completion (no seeding) |
 | `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
 | `sqlite_db.rs` | Persistence and embedded migrations |
 | `commands.rs`, `progress.rs`, `dto.rs`, `state.rs` | Tauri commands, progress events, UI-facing types, shared state |

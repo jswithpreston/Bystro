@@ -14,6 +14,7 @@ import { isQueued } from "../api";
 import { formatSize, formatETA } from "../format";
 import type { DownloadItem } from "../types";
 import { CategoryIcon } from "./CategoryIcon";
+import { KindBadge } from "./KindBadge";
 
 interface DownloadListProps {
   items: DownloadItem[];
@@ -145,6 +146,7 @@ function DownloadRow({
             <h4 className="font-sans font-medium text-xs text-zinc-200 truncate group-hover:text-zinc-100 transition-colors">
               {item.name}
             </h4>
+            <KindBadge kind={item.kind} />
             <span className="px-1.5 py-0.5 rounded text-[8px] font-mono shrink-0 bg-zinc-800 text-zinc-400 border border-zinc-700 uppercase">
               {item.priority}
             </span>

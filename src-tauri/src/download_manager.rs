@@ -78,6 +78,10 @@ impl DownloadManager {
         self.db.get_app_settings(self.default_settings())
     }
 
+    pub fn temp_dir(&self) -> &std::path::Path {
+        &self.temp_dir
+    }
+
     pub fn is_running(&self, id: &str) -> bool {
         self.running().contains_key(id)
     }
@@ -305,6 +309,16 @@ impl DownloadManager {
         self.stop_and_wait(id).await;
         self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
+        if let Ok(Some(row)) = self.db.get_download(id) {
+            if matches!(
+                crate::kind::Kind::from_db(&row.kind),
+                crate::kind::Kind::Magnet | crate::kind::Kind::Torrent
+            ) && row.status != "completed"
+            {
+                let dirs = [self.effective_save_dir(), (*self.save_dir).clone()];
+                crate::torrent::discard(id, &dirs, &self.temp_dir).await;
+            }
+        }
         let result = self.db.delete_download(id).map_err(|e| e.to_string());
         self.schedule(); // the slot is free now
         result

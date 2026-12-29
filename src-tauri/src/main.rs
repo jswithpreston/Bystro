@@ -18,6 +18,17 @@ fn main() {
     tracing::info!("Initializing Bystro Core Engine v2.0...");
 
     let result = tauri::Builder::default()
+        // A second launch (e.g. clicking a magnet link) hands its arguments to the running
+        // instance instead of starting another one.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(state) = app.try_state::<AppState>() {
+                let (db, manager) = (state.db.clone(), state.manager.clone());
+                // starting a download spawns tasks, which needs the async runtime
+                tauri::async_runtime::spawn(async move {
+                    bystro_desktop::torrent::handle_launch_args(&db, &manager, &argv);
+                });
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -70,6 +81,14 @@ fn main() {
                 Arc::clone(&speeds),
             ));
 
+            let launch_args: Vec<String> = std::env::args().collect();
+            {
+                let (db, manager) = (db.clone(), manager.clone());
+                tauri::async_runtime::spawn(async move {
+                    bystro_desktop::torrent::handle_launch_args(&db, &manager, &launch_args);
+                });
+            }
+
             app.manage(AppState {
                 db,
                 manager,
@@ -81,6 +100,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::add_download,
+            commands::add_torrent_file,
             commands::pause_download,
             commands::resume_download,
             commands::delete_download,

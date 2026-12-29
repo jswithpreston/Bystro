@@ -82,6 +82,12 @@ pub async fn add_download(
     Ok(id)
 }
 
+/// Add a local `.torrent` file chosen in the file dialog.
+#[tauri::command]
+pub async fn add_torrent_file(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    crate::torrent::add_local_torrent(&state.db, &state.manager, std::path::Path::new(&path))
+}
+
 #[tauri::command]
 pub async fn pause_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
     state.manager.pause(&id).await

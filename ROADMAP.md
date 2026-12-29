@@ -292,6 +292,7 @@ These look real in the UI but are not.
 
 - [x] **10.1 [HIGH]** HTML guard: a URL that answers with `text/html` (or XHTML), without `Content-Disposition: attachment` and without a .html/.htm/.xhtml name, is a web page and is no longer saved as the file. _Done: implemented in `download_engine.rs` and `resolver.rs::is_web_page`, with unit and engine scenario tests (`tests/resolver_scenarios.rs`)._
 - [x] **10.2 [MED]** yt-dlp resolver: find the direct media file behind a video page and download it, in the engine and in the Add Download lookup. _Done: `resolver.rs`, `Database::set_resolved`, `fetch_meta` with `viaResolver`. Tested only against a fake yt-dlp script; never run against the real yt-dlp or real TikTok. HLS/DASH-only sites are refused._
+- [x] **10.4 [MED]** Torrent and magnet backend. _Done: `torrent.rs` on librqbit 9.1 (magnet, `.torrent` URL, local `.torrent` via `add_torrent_file`, launch args and single instance, kind badges, `.desktop` MIME handlers); scenarios in `tests/torrent_scenarios.rs` use loopback seeds only. Not verified: real swarms, DHT, trackers, UPnP, behaviour behind NAT, and being set as the default handler on a real desktop._
 
 ---
 
