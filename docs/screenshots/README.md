@@ -1,8 +1,10 @@
 # Screenshots for the store listing
 
 The AppStream file (`packaging/flatpak/io.github.jswithpreston.Bystro.metainfo.xml`) points at these
-files on `raw.githubusercontent.com` at a release tag. They are NOT captured yet; the owner must add
-them before submitting to Flathub (Flathub rejects a listing whose screenshot URLs do not resolve).
+files on `raw.githubusercontent.com` at a release tag. They were captured on 2026-12-30 (the owner's real window, no personal paths) and padded to 16:9 with
+the app's own background colour. Both show empty states; replace them with fuller shots (a few
+downloads, a pasted link with its lookup shown) whenever convenient. Flathub rejects a listing whose
+screenshot URLs do not resolve, so the URLs only work once the release tag exists.
 
 Required files (PNG, 16:9 or similar, at least 1248x702 is typical, no window shadows needed):
 
