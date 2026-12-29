@@ -93,6 +93,7 @@ impl DownloadManager {
     }
 
     pub fn forget_context(&self, id: &str) {
+        crate::ftp::forget_credentials(id);
         self.contexts
             .lock()
             .unwrap_or_else(|e| e.into_inner())

@@ -13,6 +13,13 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ### Added
 
+- **FTP / FTPS backend** (`ftp.rs`, `suppaftp` + rustls): `ftp://` and `ftps://` (explicit TLS)
+  single-file downloads with passive mode, binary type, `SIZE` for the total, `REST` resume from the
+  `.part` file (checked against size and `MDTM`), retries with backoff, the global speed limit, pause,
+  SHA-256 and the usual save-directory move. Folders and `..` / CR-LF paths are refused. Credentials in
+  the link are used for the connection only: they are removed from the stored URL and kept in memory, so
+  a restarted app asks for them again. Tested against a real local server (libunftp), no internet;
+  FTPS tested with a self-signed certificate. Never run against a public FTP server.
 - **Web-page guard**: a link that answers with an HTML page (no `attachment` disposition, name
   not ending in .html/.htm/.xhtml) is no longer saved as if it were the file.
 - **Video-page resolver** (`resolver.rs`): when the guard triggers, Bystro asks the optional

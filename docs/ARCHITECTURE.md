@@ -28,6 +28,7 @@
 | `tcp_worker.rs` | One segment: ranged GET, retries, positioned writes, progress persistence |
 | `segment_allocator.rs` | Splits `[0, size)` into contiguous ranges (1 to 32, at least 1 MiB each) |
 | `security.rs` | File name sanitizing, URL validation, connection clamping, collision-free paths |
+| `ftp.rs` | FTP/FTPS backend: parse and validate the link, connect (passive, binary, optional `AUTH TLS`), `SIZE`/`MDTM`, `REST` resume into the `.part` file, retries, limiter, hash, move; in-memory credentials |
 | `resolver.rs` | Web-page guard (`is_web_page`) and the optional `yt-dlp` resolver for video page URLs |
 | `meta.rs` | Link lookup for the Add Download dialog (`Content-Disposition`, size, category) |
 | `sqlite_db.rs` | Persistence and embedded migrations |
@@ -46,6 +47,19 @@ updated (`Database::set_resolved`: url and name), the resolver's User-Agent / Re
 merged into the request context, the direct URL is probed again and the download continues as usual.
 On failure the row becomes `failed` with a human message. `meta::fetch_meta` runs the same logic for
 the Add Download dialog and sets `viaResolver`. HLS/DASH results are rejected.
+
+## FTP
+
+`validate_source` classifies `ftp://` and `ftps://` links as `Kind::Ftp`; `download_manager` calls
+`ftp::run`. The entry points (`add_download`, the daemon's `catch_download`) call
+`ftp::split_credentials` first, so the stored URL has no userinfo and the login sits in a process-wide
+in-memory map keyed by download id (dropped by `forget_context`). `run` loops over `attempt`: connect,
+`SIZE` (a 550 plus a successful `CWD` means the link is a folder, which is refused), `MDTM`, then `REST`
+from the `.part` file only if size and `MDTM` (kept in the `etag` column) match what the earlier
+attempt saw. Progress goes through one segment row so the UI events are unchanged. Transient errors
+(connection, 4xx) retry with the HTTP engine's backoff; 5xx replies, folders and bad paths are fatal.
+Without `SIZE` the transfer still works but shows no percentage. Path components are percent-decoded and
+rejected if they hold `..`, `/`, NUL, CR or LF.
 
 ## Data flow of a browser download
 

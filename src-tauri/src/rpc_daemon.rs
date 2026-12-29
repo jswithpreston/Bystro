@@ -269,7 +269,10 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         .get("url")
         .and_then(Value::as_str)
         .ok_or((-32602, "params.url is required".to_string()))?;
-    let source = validate_source(raw_url).map_err(|e| (-32602, e))?;
+    let mut source = validate_source(raw_url).map_err(|e| (-32602, e))?;
+    // FTP logins stay in memory: the stored URL and the log never carry them.
+    let (clean_url, ftp_creds) = crate::ftp::split_credentials(&source.url);
+    source.url = clean_url;
     let name = match params.get("filename").and_then(Value::as_str) {
         Some(n) if !n.trim().is_empty() => sanitize_filename(n),
         // Unknown: leave empty so the engine names the file from the server's
@@ -318,6 +321,9 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
     ctx.db
         .set_kind(&id, source.kind)
         .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
+    if let Some(c) = ftp_creds {
+        crate::ftp::register_credentials(&id, c);
+    }
     if let Some(h) = &expected_sha256 {
         ctx.db
             .set_expected_sha256(&id, Some(h))

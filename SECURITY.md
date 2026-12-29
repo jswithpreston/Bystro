@@ -28,6 +28,11 @@ Bystro is a local desktop app. The main trust boundaries are:
 - Downloads from private or loopback addresses are allowed, because downloading from a LAN
   server is a legitimate use. Bystro does not block them.
 - The pairing token is shown in the app's Browser Integration tab. Treat it like a password.
+- FTP (`ftp://`) is cleartext: the user name, password and file contents can be read on the network.
+  Prefer `ftps://` where the server offers it. FTPS uses explicit TLS and verifies the server
+  certificate against the built-in web roots; a self-signed certificate is refused. A password in the
+  link is held in memory only (never written to the database or the log), so an FTP download that needs
+  one cannot resume after Bystro restarts and fails with a message asking you to add the link again.
 - Cookies are not persisted, so a logged-in download cannot resume after Bystro restarts.
 
 ## Dependencies
