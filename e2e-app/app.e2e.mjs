@@ -102,7 +102,16 @@ after(async () => {
   }
   driverProc?.kill();
   await fileServer?.close();
-  if (tmp) rmSync(tmp, { recursive: true, force: true });
+  // The app may still be writing (e.g. a graphics shader cache) as it exits: retry, and never let
+  // cleanup of a temp folder fail an otherwise passing run.
+  if (tmp) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch (e) {
+      console.error("temp cleanup skipped:", e.message);
+    }
+  }
 });
 
 test("add a URL through the UI: it completes and the file is byte-identical", async () => {
