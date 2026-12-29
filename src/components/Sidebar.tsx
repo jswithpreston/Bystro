@@ -71,7 +71,9 @@ export function Sidebar({
               <span className="font-sans font-bold text-zinc-100 tracking-tight block text-sm">
                 Bystro
               </span>
-              <span className="text-[9px] text-zinc-500 font-mono block">PRESTRON DOWNLOADER</span>
+              <span className="text-[9px] text-zinc-500 font-mono block">
+                Every download, in parallel.
+              </span>
             </div>
           </div>
           <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-[9px] border border-emerald-500/20">

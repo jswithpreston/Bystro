@@ -3,9 +3,9 @@
   <id>io.github.jswithpreston.Bystro</id>
   <launchable type="desktop-id">io.github.jswithpreston.Bystro.desktop</launchable>
   <name>Bystro</name>
-  <summary>Parallel download accelerator</summary>
+  <summary>Every download, in parallel.</summary>
   <developer id="io.github.jswithpreston">
-    <name>Preston Munu</name>
+    <name>jswithpreston</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
