@@ -85,6 +85,7 @@ mod tests {
             error: None,
             final_path: None,
             accept_ranges: true,
+            kind: "http".into(),
         }
     }
 

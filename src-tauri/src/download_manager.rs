@@ -196,7 +196,18 @@ impl DownloadManager {
         };
         let this = self.clone();
         tokio::spawn(async move {
-            match task.execute(&this.db, token).await {
+            // One backend per kind; each returns the same Outcome (see `ftp.rs` for the contract).
+            let result = match crate::kind::Kind::from_db(&row.kind) {
+                crate::kind::Kind::Http => task.execute(&this.db, token).await,
+                crate::kind::Kind::Ftp => crate::ftp::run(&task, &row, &this.db, token).await,
+                crate::kind::Kind::Magnet | crate::kind::Kind::Torrent => {
+                    crate::torrent::run(&task, &row, &this.db, token).await
+                }
+                crate::kind::Kind::External => {
+                    crate::delegated::run(&task, &row, &this.db, token).await
+                }
+            };
+            match result {
                 Ok(Outcome::Completed) => {
                     tracing::info!("Download [{id}] finished");
                     this.forget_context(&id);

@@ -1,8 +1,11 @@
 // Bystro Rust core library module exports
 pub mod commands;
+pub mod delegated;
 pub mod download_engine;
 pub mod download_manager;
 pub mod dto;
+pub mod ftp;
+pub mod kind;
 pub mod meta;
 pub mod progress;
 pub mod rate_limit;
@@ -13,4 +16,5 @@ pub mod segment_allocator;
 pub mod sqlite_db;
 pub mod state;
 pub mod tcp_worker;
+pub mod torrent;
 pub mod ts_export;

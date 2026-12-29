@@ -49,6 +49,64 @@ pub fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+/// What a user may paste into Bystro, after validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub kind: crate::kind::Kind,
+    /// Normalised text: the URL, or the full `magnet:?...` link.
+    pub url: String,
+}
+
+const MAX_MAGNET_LEN: usize = 8192;
+
+/// Validate anything Bystro can download and say which backend handles it:
+/// `http(s)://` (range engine, or the torrent backend when the path ends in `.torrent`),
+/// `ftp(s)://`, and `magnet:?xt=urn:btih:...`.
+pub fn validate_source(raw: &str) -> Result<Source, String> {
+    use crate::kind::Kind;
+    let t = raw.trim();
+    if t.len() >= 7 && t[..7].eq_ignore_ascii_case("magnet:") {
+        if t.len() > MAX_MAGNET_LEN {
+            return Err("Magnet link is too long".into());
+        }
+        let has_btih = t
+            .split(['?', '&'])
+            .any(|p| p.len() > 12 && p[..12].eq_ignore_ascii_case("xt=urn:btih:"));
+        if !has_btih {
+            return Err("Magnet link has no BitTorrent info hash (xt=urn:btih:...)".into());
+        }
+        return Ok(Source {
+            kind: Kind::Magnet,
+            url: t.to_string(),
+        });
+    }
+    let url = reqwest::Url::parse(t).map_err(|e| format!("Invalid URL: {e}"))?;
+    match url.scheme() {
+        "http" | "https" => {
+            let url = validate_url(t)?;
+            let kind = if url.path().to_ascii_lowercase().ends_with(".torrent") {
+                Kind::Torrent
+            } else {
+                Kind::Http
+            };
+            Ok(Source {
+                kind,
+                url: url.to_string(),
+            })
+        }
+        "ftp" | "ftps" => {
+            if url.host_str().is_none() {
+                return Err("URL has no host".into());
+            }
+            Ok(Source {
+                kind: Kind::Ftp,
+                url: url.to_string(),
+            })
+        }
+        other => Err(format!("Unsupported link type: {other}")),
+    }
+}
+
 /// Derive a filename from a URL path, falling back to a default.
 pub fn name_from_url(url: &reqwest::Url) -> String {
     let seg = url
@@ -225,5 +283,44 @@ mod property_tests {
                 prop_assert!(u.host_str().is_some());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use crate::kind::Kind;
+
+    #[test]
+    fn classifies_what_users_paste() {
+        let k = |s: &str| validate_source(s).map(|x| x.kind);
+        assert_eq!(k("https://example.com/a.zip"), Ok(Kind::Http));
+        assert_eq!(k("https://example.com/a.ISO.torrent"), Ok(Kind::Torrent));
+        assert_eq!(k("ftp://example.com/pub/a.iso"), Ok(Kind::Ftp));
+        assert_eq!(k("ftps://example.com/a"), Ok(Kind::Ftp));
+        assert_eq!(
+            k("magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=x"),
+            Ok(Kind::Magnet)
+        );
+        assert_eq!(
+            k("  MAGNET:?dn=x&xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a "),
+            Ok(Kind::Magnet)
+        );
+    }
+
+    #[test]
+    fn rejects_everything_else() {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "magnet:?dn=no-hash",
+            "ftp://",
+            "not a url",
+            "",
+        ] {
+            assert!(validate_source(bad).is_err(), "{bad} should be rejected");
+        }
+        let long = format!("magnet:?xt=urn:btih:abc&dn={}", "a".repeat(9000));
+        assert!(validate_source(&long).is_err());
     }
 }

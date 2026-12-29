@@ -7,7 +7,7 @@
 
 use crate::download_engine::RequestContext;
 use crate::download_manager::DownloadManager;
-use crate::security::{sanitize_filename, validate_url};
+use crate::security::{sanitize_filename, validate_source, validate_url};
 use crate::sqlite_db::{Database, NewDownload};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -269,12 +269,14 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         .get("url")
         .and_then(Value::as_str)
         .ok_or((-32602, "params.url is required".to_string()))?;
-    let url = validate_url(raw_url).map_err(|e| (-32602, e))?;
+    let source = validate_source(raw_url).map_err(|e| (-32602, e))?;
     let name = match params.get("filename").and_then(Value::as_str) {
         Some(n) if !n.trim().is_empty() => sanitize_filename(n),
         // Unknown: leave empty so the engine names the file from the server's
         // Content-Disposition (or the final URL) once it has probed the server.
-        _ => String::new(),
+        _ if source.kind == crate::kind::Kind::Http => String::new(),
+        // Other backends have no probe step, so name them from the link itself.
+        _ => crate::meta::name_for_source(&source),
     };
     let id = uuid::Uuid::new_v4().to_string();
     let text = |key: &str| {
@@ -306,12 +308,15 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         .insert_download(&NewDownload {
             id: &id,
             name: &name,
-            url: url.as_str(),
+            url: &source.url,
             total_size: 0, // the engine reads the real size from the server
             category: "web_intercept",
             priority: "high",
             connections_count: ctx.manager.connections_for(None),
         })
+        .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
+    ctx.db
+        .set_kind(&id, source.kind)
         .map_err(|e| (-32603, format!("failed to queue download: {e}")))?;
     if let Some(h) = &expected_sha256 {
         ctx.db
@@ -319,7 +324,7 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
             .map_err(|e| (-32603, format!("failed to store checksum: {e}")))?;
     }
     ctx.db
-        .log(&format!("Extension intercepted download: {}", url.as_str()))
+        .log(&format!("Extension intercepted download: {}", source.url))
         .ok();
     if let Err(e) = ctx.manager.start(&id) {
         ctx.db.delete_download(&id).ok();

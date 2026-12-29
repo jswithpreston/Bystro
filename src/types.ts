@@ -9,10 +9,14 @@ import type {
 } from "./generated/bindings";
 
 export type DownloadSegment = SegmentDto;
-/** `error` / `finalPath` are always sent by the backend but stay optional for UI-built rows. */
-export type DownloadItem = Omit<DownloadDto, "error" | "finalPath"> & {
+/**
+ * `error` / `finalPath` / `kind` are always sent by the backend but stay optional for
+ * UI-built rows (a missing `kind` means a plain HTTP download).
+ */
+export type DownloadItem = Omit<DownloadDto, "error" | "finalPath" | "kind"> & {
   error?: string | null;
   finalPath?: string | null;
+  kind?: DownloadDto["kind"];
 };
 
 /** `maxSimultaneousDownloads` may be omitted when saving: the backend fills in the default. */

@@ -18,6 +18,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         3,
         include_str!("../migrations/003_constraints_and_checksum.sql"),
     ),
+    (4, include_str!("../migrations/004_kind.sql")),
 ];
 
 const MAX_LOG_ROWS: i64 = 500;
@@ -42,6 +43,8 @@ pub struct DbDownloadItem {
     pub error: Option<String>,
     pub final_path: Option<String>,
     pub accept_ranges: bool,
+    /// Backend that runs it: "http", "ftp", "magnet", "torrent" or "external" (see `kind.rs`).
+    pub kind: String,
 }
 
 #[derive(Debug, Clone)]
@@ -66,7 +69,7 @@ pub struct NewDownload<'a> {
 const DOWNLOAD_COLS: &str =
     "id, name, url, total_size, downloaded_bytes, status, priority, category, \
      connections_count, created_at, completed_at, etag, last_modified, checksum, checksum_type, \
-     error, final_path, accept_ranges";
+     error, final_path, accept_ranges, kind";
 
 fn row_to_download(row: &Row<'_>) -> SqlResult<DbDownloadItem> {
     Ok(DbDownloadItem {
@@ -88,6 +91,7 @@ fn row_to_download(row: &Row<'_>) -> SqlResult<DbDownloadItem> {
         error: row.get(15)?,
         final_path: row.get(16)?,
         accept_ranges: row.get::<_, i64>(17)? != 0,
+        kind: row.get(18)?,
     })
 }
 
@@ -164,6 +168,14 @@ impl Database {
                 error = CASE WHEN ?1 = 'failed' THEN error ELSE NULL END
              WHERE id = ?3",
             params![status, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_kind(&self, id: &str, kind: crate::kind::Kind) -> SqlResult<()> {
+        self.conn().execute(
+            "UPDATE downloads SET kind = ?1 WHERE id = ?2",
+            params![kind.as_str(), id],
         )?;
         Ok(())
     }

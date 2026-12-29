@@ -2,7 +2,7 @@
 
 use crate::download_engine::{build_client, build_client_with, probe};
 use crate::resolver;
-use crate::security::{name_from_url, sanitize_filename, validate_url};
+use crate::security::{name_from_url, sanitize_filename, validate_source, validate_url, Source};
 use serde::Serialize;
 use std::time::Duration;
 use ts_rs::TS;
@@ -96,8 +96,36 @@ pub fn categorize(name: &str, content_type: &str) -> &'static str {
     }
 }
 
+/// A display name for a link that has no probe step (magnet, torrent URL, FTP).
+pub fn name_for_source(source: &Source) -> String {
+    use crate::kind::Kind;
+    if source.kind == Kind::Magnet {
+        let dn = source
+            .url
+            .split(['?', '&'])
+            .find_map(|p| p.strip_prefix("dn="))
+            .map(|v| percent_decode(&v.replace('+', " ")))
+            .map(|v| sanitize_filename(&v));
+        return dn.unwrap_or_else(|| "magnet download".to_string());
+    }
+    reqwest::Url::parse(&source.url)
+        .map(|u| name_from_url(&u))
+        .unwrap_or_else(|_| "download".to_string())
+}
+
 pub async fn fetch_meta(raw_url: &str) -> Result<Meta, String> {
-    let url = validate_url(raw_url)?;
+    let source = validate_source(raw_url)?;
+    if source.kind != crate::kind::Kind::Http {
+        // No HEAD probe for these; the backend learns the real size when it starts.
+        return Ok(Meta {
+            name: name_for_source(&source),
+            size: 0,
+            supports_range: false,
+            category: "other".to_string(),
+            via_resolver: false,
+        });
+    }
+    let url = validate_url(&source.url)?;
     let client = build_client().map_err(|e| e.to_string())?;
     let p = tokio::time::timeout(Duration::from_secs(15), probe(&client, url.as_str()))
         .await

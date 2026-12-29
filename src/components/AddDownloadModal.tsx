@@ -76,7 +76,7 @@ export function AddDownloadModal({
   const handleUrlChange = async (url: string) => {
     setInputUrl(url);
     const seq = ++lookupSeq.current;
-    if (!url || !url.startsWith("http")) {
+    if (!/^(https?:\/\/|ftps?:\/\/|magnet:)/i.test(url.trim())) {
       setDetectedMeta(null);
       setIsDetecting(false);
       return;
@@ -132,7 +132,8 @@ export function AddDownloadModal({
           Initialize Accelerated Connection Worker
         </h3>
         <p id="add-download-desc" className="text-xs text-zinc-400 mb-5">
-          Paste a direct http(s) link. Bystro asks the server for the real size and name.
+          Paste a link: a file (http, https, ftp), a video page, a magnet link or a .torrent URL.
+          Bystro looks up the real size and name.
         </p>
 
         <div className="space-y-4">

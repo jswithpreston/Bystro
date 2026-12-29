@@ -252,7 +252,7 @@ async fn invalid_downloads_are_rejected_and_never_queued() {
     let d = Daemon::start().await;
     for url in [
         "file:///etc/passwd",
-        "ftp://example.com/x",
+        "gopher://example.com/x",
         "javascript:alert(1)",
         "not a url",
     ] {
@@ -360,4 +360,31 @@ async fn expected_sha256_is_enforced_and_validated() {
     }
     assert_eq!(row.status, "failed");
     assert!(row.error.unwrap().contains("checksum mismatch"));
+}
+
+#[tokio::test]
+async fn magnet_and_ftp_links_are_accepted_and_stored_with_their_kind() {
+    let d = Daemon::start().await;
+    let magnet = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some+Linux+ISO";
+    let v = d.rpc("catch_download", json!({ "url": magnet })).await;
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+    let row = d.db.get_download(&id).unwrap().unwrap();
+    assert_eq!(row.kind, "magnet");
+    assert_eq!(row.name, "Some Linux ISO");
+
+    let v = d
+        .rpc(
+            "catch_download",
+            json!({ "url": "ftp://ftp.example.test/pub/a.iso" }),
+        )
+        .await;
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+    let row = d.db.get_download(&id).unwrap().unwrap();
+    assert_eq!(row.kind, "ftp");
+    assert_eq!(row.name, "a.iso");
+
+    for bad in ["file:///etc/passwd", "magnet:?dn=nohash", "gopher://x/y"] {
+        let v = d.rpc("catch_download", json!({ "url": bad })).await;
+        assert_eq!(v["error"]["code"], -32602, "{bad}");
+    }
 }

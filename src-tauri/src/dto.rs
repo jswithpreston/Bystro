@@ -49,6 +49,8 @@ pub struct DownloadDto {
     pub completed_at: Option<String>,
     pub error: Option<String>,
     pub final_path: Option<String>,
+    #[ts(type = "\"http\" | \"ftp\" | \"magnet\" | \"torrent\" | \"external\"")]
+    pub kind: String,
 }
 
 /// Everything `get_state` returns to the UI.
@@ -349,6 +351,7 @@ pub fn build_dtos(
                 completed_at: r.completed_at,
                 error: r.error,
                 final_path: r.final_path,
+                kind: r.kind,
             }
         })
         .collect()
@@ -379,6 +382,7 @@ mod tests {
             error: None,
             final_path: None,
             accept_ranges: true,
+            kind: "http".into(),
         }
     }
 

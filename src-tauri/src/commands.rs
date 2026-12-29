@@ -2,7 +2,7 @@
 
 use crate::dto::{build_dtos, db_priority, AppSettings, StateDto};
 use crate::meta::{self, Meta};
-use crate::security::{name_from_url, sanitize_filename, validate_url};
+use crate::security::{sanitize_filename, validate_source};
 use crate::sqlite_db::NewDownload;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -38,9 +38,9 @@ pub async fn add_download(
     state: State<'_, AppState>,
     req: CreateDownloadReq,
 ) -> Result<String, String> {
-    let url = validate_url(&req.url)?;
+    let source = validate_source(&req.url)?;
     let name = if req.name.trim().is_empty() {
-        name_from_url(&url)
+        crate::meta::name_for_source(&source)
     } else {
         sanitize_filename(&req.name)
     };
@@ -58,7 +58,7 @@ pub async fn add_download(
         .insert_download(&NewDownload {
             id: &id,
             name: &name,
-            url: url.as_str(),
+            url: &source.url,
             total_size: req.size,
             category: if category.is_empty() {
                 "other"
@@ -68,6 +68,10 @@ pub async fn add_download(
             priority,
             connections_count: state.manager.connections_for(req.connections_count),
         })
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_kind(&id, source.kind)
         .map_err(|e| e.to_string())?;
 
     if let Err(e) = state.manager.start(&id) {
