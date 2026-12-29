@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Bystro
+GenericName=Download Accelerator
+Comment=Parallel download accelerator with a Firefox companion extension
+Exec=bystro-desktop %U
+Icon=io.github.jswithpreston.Bystro
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=download;accelerator;parallel;torrent;magnet;yt-dlp;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+StartupNotify=true
+StartupWMClass=io.github.jswithpreston.Bystro

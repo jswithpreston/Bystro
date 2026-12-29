@@ -1,3 +1,5 @@
+import * as api from "../api";
+import { formatInline } from "../markdown";
 import React, { useState, useRef, useEffect } from "react";
 import { Sparkles, Send, Terminal, Loader2, Bot, User, Trash2 } from "lucide-react";
 
@@ -13,7 +15,7 @@ export function AIOrganizer() {
     {
       id: "welcome",
       sender: "ai",
-      text: "Hello! I am **Bystro AI**, your intelligent Linux download organizer. Powered by **Gemini 3.5**, I can help you organize files, extract content tags, generate bash scripts to manage your directory hierarchies, or optimize connection allocations. Ask me anything!",
+      text: "Hello! I can suggest how to organize your downloads. **I only give advice: I never move, rename or delete anything or run commands for you.** Review any suggestion before acting on it.",
       timestamp: new Date().toLocaleTimeString(),
     },
   ]);
@@ -43,23 +45,14 @@ export function AIOrganizer() {
     setIsLoading(true);
 
     try {
-      const response = await fetch("/api/ai/organize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: userText }),
-      });
-
-      const data = await response.json();
-      if (data.error) {
-        throw new Error(data.error);
-      }
+      const text = await api.aiOrganize(userText);
 
       setMessages((prev) => [
         ...prev,
         {
           id: "ai-" + Date.now(),
           sender: "ai",
-          text: data.text || "No response received.",
+          text: text || "No response received.",
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -69,7 +62,7 @@ export function AIOrganizer() {
         {
           id: "err-" + Date.now(),
           sender: "ai",
-          text: `⚠️ **Operation Failed**: ${err.message || "Failed to contact Gemini engine. Check your secrets settings."}`,
+          text: `⚠️ **Operation Failed**: ${api.errorMessage(err)}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -103,7 +96,10 @@ export function AIOrganizer() {
           const codeText = codeContent.join("\n");
           codeContent = [];
           return (
-            <div key={idx} className="my-3 bg-zinc-950 border border-zinc-850 rounded overflow-hidden">
+            <div
+              key={idx}
+              className="my-3 bg-zinc-950 border border-zinc-850 rounded overflow-hidden"
+            >
               <div className="bg-zinc-900 px-3 py-1.5 border-b border-zinc-850 flex items-center justify-between text-[11px] text-zinc-400 font-mono">
                 <span>Bash / Linux Command Script</span>
                 <span className="text-emerald-400">Ctrl+C</span>
@@ -125,11 +121,8 @@ export function AIOrganizer() {
       }
 
       // Check for inline code
-      let formattedLine = line;
-      // Bold text formatting
-      formattedLine = formattedLine.replace(/\*\*(.*?)\*\*/g, '<strong class="text-emerald-400 font-semibold">$1</strong>');
-      // Inline code
-      formattedLine = formattedLine.replace(/`(.*?)`/g, '<code class="bg-zinc-900 border border-zinc-800 px-1 py-0.5 rounded font-mono text-[11px] text-zinc-300">$1</code>');
+      // Model output is untrusted: escape HTML first, then apply our own formatting tags.
+      const formattedLine = formatInline(line);
       // Lists
       if (formattedLine.trim().startsWith("* ")) {
         return (
@@ -152,7 +145,10 @@ export function AIOrganizer() {
   };
 
   return (
-    <div className="bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col h-[540px]" id="ai-organizer-container">
+    <div
+      className="bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col h-[540px]"
+      id="ai-organizer-container"
+    >
       {/* Header */}
       <div className="bg-zinc-900 border-b border-zinc-800 px-5 py-4 flex items-center justify-between shrink-0 rounded-t-lg">
         <div className="flex items-center gap-2.5">
@@ -189,7 +185,11 @@ export function AIOrganizer() {
                   : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
               }`}
             >
-              {msg.sender === "user" ? <User className="w-3.5 h-3.5" /> : <Bot className="w-3.5 h-3.5" />}
+              {msg.sender === "user" ? (
+                <User className="w-3.5 h-3.5" />
+              ) : (
+                <Bot className="w-3.5 h-3.5" />
+              )}
             </div>
 
             <div
@@ -222,7 +222,10 @@ export function AIOrganizer() {
       </div>
 
       {/* Input Form */}
-      <form onSubmit={handleSubmit} className="p-4 bg-zinc-900 border-t border-zinc-800 rounded-b-lg shrink-0">
+      <form
+        onSubmit={handleSubmit}
+        className="p-4 bg-zinc-900 border-t border-zinc-800 rounded-b-lg shrink-0"
+      >
         <div className="flex items-center gap-2">
           <input
             type="text"

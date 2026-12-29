@@ -7,11 +7,14 @@
     "downloads",
     "contextMenus",
     "storage",
-    "cookies"
+    "cookies",
+    "notifications",
+    "alarms",
+    "activeTab",
+    "scripting"
   ],
-  "host_permissions": [
-    "<all_urls>"
-  ],
+  "host_permissions": ["http://127.0.0.1:18442/*"],
+  "optional_host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
@@ -28,7 +31,7 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "minimum_chrome_version": "88",
+  "minimum_chrome_version": "116",
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

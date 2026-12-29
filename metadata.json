@@ -1,6 +1,0 @@
-{
-  "name": "Bystro",
-  "description": "High-performance download manager featuring multi-threaded acceleration, dynamic segmentation, speed graphs, and AI-assisted organization.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

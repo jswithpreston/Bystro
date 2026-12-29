@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jswithpreston.Bystro</id>
+  <launchable type="desktop-id">io.github.jswithpreston.Bystro.desktop</launchable>
+  <name>Bystro</name>
+  <summary>Every download, in parallel.</summary>
+  <developer id="io.github.jswithpreston">
+    <name>jswithpreston</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Bystro splits each download into several byte-range segments and fetches them in parallel, with pause, resume, a speed limit and a download history. It runs on your computer and talks only to the servers you download from.</p>
+    <p>Besides plain HTTP and HTTPS links it handles FTP, torrents and magnet links, shared links from Google Drive, Dropbox, OneDrive and MediaFire, and video pages and streams through the bundled yt-dlp and ffmpeg. Mega links use the bundled megatools.</p>
+    <p>A companion Firefox extension, installed separately, sends the downloads you click in the browser to Bystro. The two talk over the local loopback address only and are paired with a key.</p>
+    <p>Not every site has been tested against the real service; see the project page for the verification status of each download type.</p>
+  </description>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+  <keywords>
+    <keyword>download</keyword>
+    <keyword>accelerator</keyword>
+    <keyword>torrent</keyword>
+    <keyword>magnet</keyword>
+  </keywords>
+  <provides>
+    <binary>bystro-desktop</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">900</display_length>
+  </requires>
+  <url type="homepage">https://github.com/jswithpreston/Bystro</url>
+  <url type="bugtracker">https://github.com/jswithpreston/Bystro/issues</url>
+  <url type="vcs-browser">https://github.com/jswithpreston/Bystro</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">none</content_attribute>
+  </content_rating>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/jswithpreston/Bystro/v2.0.0/docs/screenshots/main-window.png</image>
+      <caption>Downloads in progress and finished</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/jswithpreston/Bystro/v2.0.0/docs/screenshots/add-download.png</image>
+      <caption>Adding a download</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="2.0.0" date="2026-08-02">
+      <description>
+        <p>First Flatpak release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

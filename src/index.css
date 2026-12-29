@@ -1,1 +1,46 @@
 @import "tailwindcss";
+
+/*
+ * Form controls. WebKitGTK (the Linux webview) draws native <select> and <input type="number">
+ * with the desktop's GTK theme and ignores our background colours, which showed up as white boxes
+ * on a dark UI. Opt out of native drawing and tell the webview this is a dark UI. This is in the
+ * base layer, so any Tailwind utility on an element still wins.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  select,
+  input,
+  textarea {
+    color-scheme: dark;
+    background-color: #18181b; /* zinc-900 */
+    color: #d4d4d8; /* zinc-300 */
+  }
+
+  select {
+    appearance: none;
+    padding-right: 2rem;
+    background-repeat: no-repeat;
+    background-position: right 0.6rem center;
+    background-size: 0.9rem;
+    /* chevron, drawn in zinc-400 */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+  }
+
+  select option {
+    background-color: #18181b;
+    color: #d4d4d8;
+  }
+
+  select:disabled,
+  input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  input[type="number"] {
+    appearance: textfield;
+  }
+}

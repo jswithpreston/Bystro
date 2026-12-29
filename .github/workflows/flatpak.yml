@@ -1,0 +1,43 @@
+name: Flatpak
+
+on:
+  pull_request:
+    paths:
+      - "packaging/flatpak/**"
+      - ".github/workflows/flatpak.yml"
+
+permissions:
+  contents: read
+
+# Builds the Flatpak from THIS checkout: the real manifest pins a release tag and commit (needed by
+# Flathub), so CI swaps that git source for the checked-out tree in a throwaway copy. The real
+# manifest is not modified. If the lock files change, regenerate cargo-sources.json and
+# node-sources.json (packaging/flatpak/README.md) or this job fails on an offline `npm ci`.
+jobs:
+  flatpak:
+    name: Build Flatpak
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Point the manifest at this checkout
+        run: |
+          python3 - <<'PY'
+          import re
+          src = "packaging/flatpak/io.github.jswithpreston.Bystro.yml"
+          text = open(src).read()
+          out = re.sub(
+              r"      - type: git\n        url: [^\n]+\n        tag: [^\n]+\n        commit: [^\n]+\n",
+              "      - type: dir\n        path: ../..\n",
+              text,
+          )
+          assert out != text, "git source block not found"
+          open("packaging/flatpak/ci-manifest.yml", "w").write(out)
+          PY
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@3ec0682d23424395d497df2ae894aa0c5cd79c6e # v6.5
+        with:
+          bundle: bystro.flatpak
+          manifest-path: packaging/flatpak/ci-manifest.yml
+          cache-key: flatpak-builder-${{ github.sha }}

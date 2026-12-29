@@ -1,25 +1,43 @@
-# Maintainer: Prestron Systems <dev@prestron.org>
+# Maintainer: Preston Munu <dev@prestron.org>
+# Release PKGBUILD. Run packaging/arch/update-pkgbuild.sh <x.y.z> after tagging a release: it
+# sets pkgver and fills in the real sha256 of the tag tarball. Build with `makepkg -s`.
 pkgname=bystro
 pkgver=2.0.0
 pkgrel=1
-pkgdesc="High-performance Linux parallel download accelerator written in Rust (Tokio) & React"
-arch=('x86_64' 'aarch64')
-url="https://github.com/prestron/bystro"
+pkgdesc="Parallel download accelerator with a Chrome and Firefox companion extension"
+arch=('x86_64')
+url="https://github.com/jswithpreston/Bystro"
 license=('MIT')
-depends=('sqlite' 'openssl' 'webkit2gtk-4.1')
-makedepends=('cargo' 'rust' 'nodejs' 'pnpm')
-source=("${pkgname}-${pkgver}.tar.gz::https://github.com/prestron/bystro/archive/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl')
+makedepends=('cargo' 'nodejs' 'npm')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('UNSET')
+
+prepare() {
+  if [[ "${sha256sums[0]}" == "UNSET" ]]; then
+    echo "sha256sums is not set: run packaging/arch/update-pkgbuild.sh ${pkgver}" >&2
+    return 1
+  fi
+  cd "Bystro-${pkgver}"
+  npm ci
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+}
 
 build() {
-  cd "${pkgname}-${pkgver}"
-  pnpm install
-  pnpm build
-  cd src-tauri
-  cargo build --release --locked
+  cd "Bystro-${pkgver}"
+  npm run build
+  # --no-bundle: only the binary is needed; makepkg does the packaging.
+  npm run tauri build -- --no-bundle -- --locked
 }
 
 package() {
-  cd "${pkgname}-${pkgver}"
-  install -Dm755 "src-tauri/target/release/bystro-desktop" "${pkgdir}/usr/bin/bystro"
+  cd "Bystro-${pkgver}"
+  install -Dm755 src-tauri/target/release/bystro-desktop "${pkgdir}/usr/bin/bystro-desktop"
+  # The same template Tauri fills in for the .deb; fill it here for Arch.
+  sed -e 's/{{name}}/Bystro/' -e 's/{{comment}}/Parallel download accelerator/' \
+      -e 's/{{exec}}/bystro-desktop/g' -e 's/{{icon}}/bystro-desktop/' \
+      packaging/bystro.desktop.hbs > bystro.desktop
+  install -Dm644 bystro.desktop "${pkgdir}/usr/share/applications/bystro.desktop"
+  install -Dm644 src-tauri/icons/128x128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/bystro-desktop.png"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
