@@ -11,7 +11,8 @@
     "notifications",
     "alarms",
     "activeTab",
-    "scripting"
+    "scripting",
+    "webRequest"
   ],
   "host_permissions": ["http://127.0.0.1:18442/*"],
   "optional_host_permissions": ["<all_urls>"],

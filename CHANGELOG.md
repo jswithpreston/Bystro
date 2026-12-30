@@ -10,6 +10,10 @@ an extension that started downloads, AI categorization); they have been removed 
 kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ## [Unreleased]
+
+### Added (browser extension)
+
+- **Video detection (opt-in, like Internet Download Manager):** a *Download with Bystro* button appears when you hover a video, and the toolbar popup lists the videos, audio files and streams a page loaded, one click each. Off by default; switching it on asks for the all-sites permission in the extension's settings. Only response headers are read; nothing is sent until you click.
 - **Extension: download the current page and find downloads on it.** The popup has *Download this
   page* (disabled with a reason when Bystro is off or not paired) and *Find downloads on this
   page*, an on-demand scan (`activeTab` + `scripting`, no host permissions) that lists files,

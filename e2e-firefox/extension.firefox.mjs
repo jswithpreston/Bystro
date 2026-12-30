@@ -51,7 +51,7 @@ const EXT_UUID = "7f3b6a52-2c1e-4b8e-9a53-0d1e5f6a7b89";
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let tmp, fixtureUrl, payload, small, daemon, daemonInfo, driver, fixture, ffDownloadDir;
+let tmp, fixtureUrl, payload, small, movie, daemon, daemonInfo, driver, fixture, ffDownloadDir;
 const requests = [];
 
 async function poll(fn, check, timeout = 30_000) {
@@ -72,6 +72,7 @@ before(async () => {
   mkdirSync(ffDownloadDir);
   payload = randomBytes(3 * 1024 * 1024 + 123);
   small = randomBytes(200 * 1024 + 7);
+  movie = randomBytes(1200 * 1024 + 11);
 
   fixture = createServer((req, res) => {
     requests.push({ url: req.url, range: req.headers.range });
@@ -86,6 +87,16 @@ before(async () => {
 <video src="/v/clip.mp4"></video>
 <video id="b"></video>
 <script>document.getElementById("b").src = URL.createObjectURL(new Blob(["x"], { type: "video/mp4" }));</script>`);
+    }
+    if (req.url === "/videos") {
+      res.setHeader("Content-Type", "text/html");
+      return res.end(
+        '<!doctype html><title>videos</title><body><video src="/v/movie.mp4" preload="auto" muted width="640" height="360"></video>'
+      );
+    }
+    if (req.url === "/v/movie.mp4") {
+      res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": movie.length });
+      return res.end(req.method === "HEAD" ? undefined : movie);
     }
     if (req.url === "/files/plain.bin" || req.url === "/v/clip.mp4") {
       res.writeHead(200, {
@@ -156,6 +167,9 @@ before(async () => {
   options.addArguments("-headless");
   if (process.env.FIREFOX_BIN) options.setBinary(process.env.FIREFOX_BIN);
   options.setPreference("extensions.webextensions.uuids", JSON.stringify({ [ADDON_ID]: EXT_UUID }));
+  // A headless run cannot click the permission prompt, so optional permissions are granted
+  // without one. The request itself still goes through the real permissions.request().
+  options.setPreference("extensions.webextOptionalPermissionPrompts", false);
   options.setPreference("browser.download.folderList", 2);
   options.setPreference("browser.download.dir", ffDownloadDir);
   options.setPreference("browser.download.useDownloadDir", true);
@@ -320,19 +334,20 @@ test("an unpaired extension leaves the download to Firefox", async () => {
 
 // Navigates the web tab to the fixture page and returns the extension's tab id for it, after
 // granting activeTab exactly as a toolbar click would.
-async function prepareFixtureTab() {
+async function prepareFixtureTab(path = "/page") {
   await driver.switchTo().window(webTab);
-  await driver.get(fixtureUrl + "/page");
+  await driver.get(fixtureUrl + path);
   await driver.wait(until.elementLocated(By.css("video")), 10_000);
   await driver.setContext(firefox.Context.CHROME);
   try {
     return await driver.executeScript(
       `const policy = WebExtensionPolicy.getByID(arguments[0]);
-       const tab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec.endsWith("/page"));
+       const tab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec.endsWith(arguments[1]));
        if (!tab) throw new Error("fixture tab not found");
        policy.extension.tabManager.addActiveTabPermission(tab);
        return policy.extension.tabManager.getWrapper(tab).id;`,
-      ADDON_ID
+      ADDON_ID,
+      path
     );
   } finally {
     await driver.setContext(firefox.Context.CONTENT);
@@ -448,4 +463,71 @@ test("an unpaired extension disables 'Download this page' with a reason", async 
     "the popup never explained why 'Download this page' is disabled"
   );
   assert.equal(await driver.findElement(By.id("page-btn")).isEnabled(), false);
+});
+
+test("video detection: the toggle asks for permission, the popup lists the video seen on the page, and Download sends it", async () => {
+  await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), daemonInfo.token);
+
+  // Off by default, nothing registered.
+  assert.equal(
+    await inExtension(() => chrome.scripting.getRegisteredContentScripts().then((r) => r.length)),
+    0
+  );
+
+  // Turn it on through the real settings toggle (which calls permissions.request).
+  await gotoOptions();
+  await driver.findElement(By.id("toggle-detect")).click();
+  await poll(
+    async () =>
+      inExtension(async () => ({
+        granted: await chrome.permissions.contains({ origins: ["<all_urls>"] }),
+        on: (await chrome.storage.sync.get("detectMedia")).detectMedia === true,
+      })),
+    (r) => r.granted && r.on,
+    15_000
+  );
+  // The Download-button content script gets registered once both are true.
+  await poll(
+    async () =>
+      inExtension(() =>
+        chrome.scripting.getRegisteredContentScripts().then((r) => r.map((x) => x.id))
+      ),
+    (ids) => ids.includes("bystro-video-button"),
+    15_000
+  );
+
+  // A page that plays a 1.2 MB video: the worker sees the response and the popup lists it.
+  const tabId = await prepareFixtureTab("/videos");
+  await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
+  await driver.wait(async () => (await textOf("status-text")).includes("Connected"), 15_000);
+  await driver.wait(
+    async () => (await driver.findElements(By.css("#media-list li"))).length >= 1,
+    20_000,
+    "the popup never listed the video the page loaded"
+  );
+  const row = await driver.findElement(By.css("#media-list li"));
+  assert.equal(await row.findElement(By.css(".name")).getText(), "movie.mp4");
+  assert.match(await row.findElement(By.css(".badge")).getText(), /1\.2 MB/);
+
+  await row.findElement(By.css("button")).click();
+  await poll(
+    async () => savedFiles(),
+    (f) => f.includes("movie.mp4"),
+    60_000
+  );
+  assert.equal(sha(readFileSync(join(daemonInfo.saveDir, "movie.mp4"))), sha(movie));
+
+  // Turning it off again unregisters the script and gives the permission back.
+  await gotoOptions();
+  await driver.findElement(By.id("toggle-detect")).click();
+  await poll(
+    async () =>
+      inExtension(() => chrome.scripting.getRegisteredContentScripts().then((r) => r.length)),
+    (n) => n === 0,
+    15_000
+  );
+  assert.equal(
+    await inExtension(() => chrome.permissions.contains({ origins: ["<all_urls>"] })),
+    false
+  );
 });

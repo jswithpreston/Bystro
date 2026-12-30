@@ -14,6 +14,7 @@
     autoIntercept: true,
     minFileSize: 1024 * 1024, // 1 MB; 0 means "intercept everything"
     sendCookies: false, // opt-in: needs the optional all-sites permission
+    detectMedia: false, // opt-in: list videos seen on a page and show a Download button on them
   });
 
   function isDomain(d) {
@@ -32,6 +33,7 @@
       // `??`-style: a stored 0 is a real choice ("all files"), not "unset".
       minFileSize: Number.isFinite(min) && min >= 0 ? min : DEFAULT_SETTINGS.minFileSize,
       sendCookies: s.sendCookies === true,
+      detectMedia: s.detectMedia === true,
     };
   }
 
@@ -46,6 +48,7 @@
     }
     if (typeof update.autoIntercept === "boolean") out.autoIntercept = update.autoIntercept;
     if (typeof update.sendCookies === "boolean") out.sendCookies = update.sendCookies;
+    if (typeof update.detectMedia === "boolean") out.detectMedia = update.detectMedia;
     const min = Number(update.minFileSize);
     if (update.minFileSize !== undefined && Number.isFinite(min) && min >= 0) {
       out.minFileSize = Math.floor(min);
@@ -149,6 +152,93 @@
     return { state: "ok", result: data ? data.result : undefined };
   }
 
+  // ---- media detection -------------------------------------------------------------------
+  // The background worker watches response headers (never bodies) for video and audio files and
+  // streaming playlists, so the popup can list them. These helpers decide what counts.
+
+  const MIN_MEDIA_BYTES = 500 * 1024; // smaller responses are previews, ads and fragments
+  const MAX_MEDIA_PER_TAB = 20;
+  const MEDIA_EXT =
+    /\.(mp4|m4v|webm|mkv|mov|avi|flv|wmv|mpe?g|mp3|m4a|ogg|oga|ogv|opus|wav|flac)$/i;
+  const PLAYLIST_EXT = /\.(m3u8|mpd)$/i;
+  // Pieces of an adaptive stream: useless on their own.
+  const SEGMENT_EXT = /\.(ts|m4s|m4f|cmfv|cmfa|vtt|webvtt)$/i;
+  const SEGMENT_TYPES = new Set(["video/mp2t", "video/iso.segment", "audio/iso.segment"]);
+  const PLAYLIST_TYPES = new Set([
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+    "audio/mpegurl",
+    "audio/x-mpegurl",
+    "application/dash+xml",
+  ]);
+  const GENERIC_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
+
+  function nameFromMediaUrl(u, contentDisposition) {
+    const cd = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(contentDisposition || "");
+    let name = "";
+    try {
+      name = cd ? decodeURIComponent(cd[1]) : decodeURIComponent(u.pathname.split("/").pop() || "");
+    } catch (e) {
+      name = (cd ? cd[1] : u.pathname.split("/").pop()) || "";
+    }
+    return (name || u.hostname).slice(0, 120);
+  }
+
+  // `d`: { url, method, statusCode, contentType, contentLength, contentRange,
+  // contentDisposition } for one response. Returns null for anything that is not a media file or
+  // playlist worth offering, else { url, kind: "file" | "playlist", type, size, name }.
+  function classifyMedia(d, minBytes) {
+    if (!d || !isInterceptableUrl(d.url)) return null;
+    if (d.method && String(d.method).toUpperCase() !== "GET") return null;
+    if (d.statusCode !== 200 && d.statusCode !== 206) return null;
+    const u = new URL(d.url);
+    const path = u.pathname;
+    const type = String(d.contentType || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    // YouTube serves adaptive pieces from googlevideo.com; the page address (yt-dlp) is the
+    // way to download those, so they are never listed.
+    if (/(^|\.)googlevideo\.com$/.test(u.hostname)) return null;
+    if (SEGMENT_EXT.test(path) || SEGMENT_TYPES.has(type)) return null;
+
+    const name = nameFromMediaUrl(u, d.contentDisposition);
+    if (PLAYLIST_EXT.test(path) || PLAYLIST_TYPES.has(type)) {
+      return { url: d.url, kind: "playlist", type: type || "playlist", size: 0, name };
+    }
+
+    const extMedia = MEDIA_EXT.test(path);
+    const typeMedia = type.startsWith("video/") || type.startsWith("audio/");
+    if (!(typeMedia || (GENERIC_TYPES.has(type) && extMedia))) return null;
+
+    let size = 0;
+    const range = /\/(\d+)\s*$/.exec(String(d.contentRange || ""));
+    if (d.statusCode === 206 && range) size = Number(range[1]);
+    else if (Number(d.contentLength) > 0) size = Number(d.contentLength);
+    const min = minBytes === undefined ? MIN_MEDIA_BYTES : minBytes;
+    // A response of unknown length is only believable when the address itself says "media".
+    if (size === 0 ? !extMedia : size < min) return null;
+    return { url: d.url, kind: "file", type: type || "media", size, name };
+  }
+
+  // Newest first, one entry per address (a player re-requests the same file with Range headers),
+  // capped so a long session cannot grow without bound.
+  function addMedia(list, item) {
+    const key = (x) => x.url.split("#")[0];
+    const rest = (list || []).filter((x) => key(x) !== key(item));
+    return [item, ...rest].slice(0, MAX_MEDIA_PER_TAB);
+  }
+
+  // What the page's own Download button should send for a <video>. A plain media file address is
+  // fetched directly; blob: streams and signed or extension-less CDN links are handed over as the
+  // page address instead, so yt-dlp (which knows the site) does the work.
+  function chooseVideoTarget(mediaUrl, pageUrl) {
+    if (isInterceptableUrl(mediaUrl) && MEDIA_EXT.test(new URL(mediaUrl).pathname)) {
+      return { url: mediaUrl, viaPage: false };
+    }
+    return isSendableUrl(pageUrl) ? { url: pageUrl, viaPage: true } : null;
+  }
+
   const api = {
     RPC_URL,
     MAX_DISABLED_DOMAINS,
@@ -163,6 +253,11 @@
     interceptDecision,
     buildCatchParams,
     rpc,
+    MIN_MEDIA_BYTES,
+    MAX_MEDIA_PER_TAB,
+    classifyMedia,
+    addMedia,
+    chooseVideoTarget,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BystroLib = api;
