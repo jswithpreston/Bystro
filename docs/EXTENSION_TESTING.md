@@ -68,3 +68,15 @@ If the page has `blob:` videos the popup says how many were skipped and why.
 
 If a step does not match, note the step number, the site and the text shown, and open an issue at
 https://github.com/jswithpreston/Bystro/issues.
+
+## Video detection (opt-in)
+
+1. Extension settings -> **Video detection** -> switch on. Firefox asks for access to all sites:
+   allow it.
+2. Open a page with a plain video (any site that plays an `.mp4`), play it, and hover it: a green
+   **Download with Bystro** button appears at the top right. Click it: the video appears in Bystro.
+3. Open the toolbar popup on that page: **Videos and files detected on this page** lists what the
+   page loaded; **Download** sends one.
+4. On YouTube or TikTok the button sends the page address (yt-dlp does the work).
+5. Switch the setting off: the button disappears and the all-sites permission is given back.
+

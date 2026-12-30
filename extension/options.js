@@ -3,6 +3,7 @@ const L = BystroLib;
 
 const toggleAutoEl = document.getElementById("toggle-auto");
 const toggleCookiesEl = document.getElementById("toggle-cookies");
+const toggleDetectEl = document.getElementById("toggle-detect");
 const minSizeEl = document.getElementById("min-size");
 const domainInputEl = document.getElementById("domain-input");
 const addDomainEl = document.getElementById("add-domain");
@@ -24,8 +25,9 @@ async function loadSettings() {
     await chrome.storage.sync.get(Object.keys(L.DEFAULT_SETTINGS))
   );
   // The cookie setting only means something while the permission is actually granted.
-  if (currentSettings.sendCookies && !(await chrome.permissions.contains(ALL_SITES))) {
+  if (!(await chrome.permissions.contains(ALL_SITES))) {
     currentSettings.sendCookies = false;
+    currentSettings.detectMedia = false;
   }
   updateUI();
 }
@@ -35,6 +37,8 @@ function updateUI() {
   toggleAutoEl.setAttribute("aria-pressed", String(currentSettings.autoIntercept));
   toggleCookiesEl.classList.toggle("active", currentSettings.sendCookies);
   toggleCookiesEl.setAttribute("aria-pressed", String(currentSettings.sendCookies));
+  toggleDetectEl.classList.toggle("active", currentSettings.detectMedia);
+  toggleDetectEl.setAttribute("aria-pressed", String(currentSettings.detectMedia));
   minSizeEl.value = String(currentSettings.minFileSize);
 
   // textContent / createElement only: never build markup from stored values.
@@ -138,13 +142,32 @@ toggleAutoEl.addEventListener("click", async () => {
   await saveSettings();
 });
 
+// Cookies and video detection share the one all-sites permission: it is requested when the first
+// of them is switched on and given back only when both are off.
+async function releaseAllSitesIfUnused() {
+  if (!currentSettings.sendCookies && !currentSettings.detectMedia) {
+    await chrome.permissions.remove(ALL_SITES).catch(() => {});
+  }
+}
+
 toggleCookiesEl.addEventListener("click", async () => {
   if (currentSettings.sendCookies) {
     currentSettings.sendCookies = false;
-    await chrome.permissions.remove(ALL_SITES).catch(() => {});
+    await releaseAllSitesIfUnused();
   } else {
     // Must run inside the click handler (user gesture).
     currentSettings.sendCookies = await chrome.permissions.request(ALL_SITES);
+  }
+  updateUI();
+  await saveSettings();
+});
+
+toggleDetectEl.addEventListener("click", async () => {
+  if (currentSettings.detectMedia) {
+    currentSettings.detectMedia = false;
+    await releaseAllSitesIfUnused();
+  } else {
+    currentSettings.detectMedia = await chrome.permissions.request(ALL_SITES);
   }
   updateUI();
   await saveSettings();

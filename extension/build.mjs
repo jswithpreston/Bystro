@@ -13,6 +13,7 @@ const FILES = [
   "background.js",
   "lib.js",
   "pagescan.js",
+  "overlay.js",
   "popup.html",
   "popup.js",
   "options.html",

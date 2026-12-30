@@ -233,6 +233,16 @@
         </div>
         <button id="page-btn" class="btn" style="margin-top: 0" disabled>Download this page</button>
         <span id="page-reason" class="setting-desc" role="status"></span>
+        <details id="media" hidden>
+          <summary class="setting-title" id="media-summary">
+            Videos and files detected on this page
+          </summary>
+          <ul id="media-list" class="found-list"></ul>
+        </details>
+        <div id="media-hint" class="setting-desc" hidden>
+          Want Bystro to spot videos by itself and show a Download button on them?
+          <a href="#" id="enable-detect">Turn on video detection</a>
+        </div>
         <button id="find-btn" class="btn secondary" style="margin-top: 0" disabled>
           Find downloads on this page
         </button>

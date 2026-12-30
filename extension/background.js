@@ -142,6 +142,118 @@ chrome.downloads.onCreated.addListener(async (item) => {
   );
 });
 
+// ---- media detection (opt-in) ----------------------------------------------------------
+// With "Detect videos" on and the all-sites permission granted, the worker watches response
+// HEADERS (never bodies) for video, audio and streaming playlists, keeps a short per-tab list in
+// session storage (gone when the browser closes) and shows the count on the toolbar icon. The
+// popup lists them. Nothing leaves the browser until the user clicks Download.
+
+const OVERLAY_ID = "bystro-video-button";
+const ALL_SITES = { origins: ["<all_urls>"] };
+const mediaMemory = new Map(); // fallback when storage.session is unavailable
+const hasSessionStore = !!(chrome.storage && chrome.storage.session);
+let mediaChain = Promise.resolve();
+
+function withMediaLock(fn) {
+  mediaChain = mediaChain.then(fn, fn);
+  return mediaChain;
+}
+
+async function loadMedia(tabId) {
+  if (!hasSessionStore) return mediaMemory.get(tabId) || [];
+  const key = "media:" + tabId;
+  const o = await chrome.storage.session.get(key);
+  return Array.isArray(o[key]) ? o[key] : [];
+}
+
+async function saveMedia(tabId, list) {
+  if (!hasSessionStore) {
+    if (list.length) mediaMemory.set(tabId, list);
+    else mediaMemory.delete(tabId);
+  } else if (list.length) {
+    await chrome.storage.session.set({ ["media:" + tabId]: list });
+  } else {
+    await chrome.storage.session.remove("media:" + tabId);
+  }
+  try {
+    // null removes the per-tab override, so the daemon status badge shows again.
+    await chrome.action.setBadgeText({ tabId, text: list.length ? String(list.length) : null });
+    if (list.length) await chrome.action.setBadgeBackgroundColor({ tabId, color: "#00d4aa" });
+  } catch (e) {
+    /* the tab is gone, or the badge is cosmetic */
+  }
+}
+
+function headerValue(headers, name) {
+  const h = (headers || []).find((x) => x.name && x.name.toLowerCase() === name);
+  return h && typeof h.value === "string" ? h.value : "";
+}
+
+function onMediaResponse(d) {
+  if (d.tabId < 0) return;
+  const item = L.classifyMedia({
+    url: d.url,
+    method: d.method,
+    statusCode: d.statusCode,
+    contentType: headerValue(d.responseHeaders, "content-type"),
+    contentLength: headerValue(d.responseHeaders, "content-length"),
+    contentRange: headerValue(d.responseHeaders, "content-range"),
+    contentDisposition: headerValue(d.responseHeaders, "content-disposition"),
+  });
+  if (!item) return;
+  withMediaLock(async () => {
+    if (!(await getSettings()).detectMedia) return;
+    await saveMedia(d.tabId, L.addMedia(await loadMedia(d.tabId), item));
+  }).catch(() => {});
+}
+
+if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
+  // Listeners only ever fire for sites the user granted access to.
+  chrome.webRequest.onHeadersReceived.addListener(
+    onMediaResponse,
+    { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] },
+    ["responseHeaders"]
+  );
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  // A new page replaces the old list; same-page updates (title, favicon) do not.
+  if (changeInfo.status === "loading" && changeInfo.url) {
+    withMediaLock(() => saveMedia(tabId, [])).catch(() => {});
+  }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  withMediaLock(() => saveMedia(tabId, [])).catch(() => {});
+});
+
+// The Download button on videos is a content script that exists only while the feature is on AND
+// the all-sites permission is granted; turning either off unregisters it.
+async function syncDetection() {
+  try {
+    const wanted =
+      (await getSettings()).detectMedia && (await chrome.permissions.contains(ALL_SITES));
+    const have = await chrome.scripting.getRegisteredContentScripts({ ids: [OVERLAY_ID] });
+    if (wanted && !have.length) {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: OVERLAY_ID,
+          js: ["lib.js", "overlay.js"],
+          matches: ["http://*/*", "https://*/*"],
+          allFrames: true,
+          runAt: "document_idle",
+          persistAcrossSessions: true,
+        },
+      ]);
+    } else if (!wanted && have.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] });
+    }
+  } catch (e) {
+    console.warn("Bystro video detection setup failed:", e && e.message);
+  }
+}
+
+chrome.permissions.onRemoved.addListener(() => syncDetection());
+
 // ---- context menu ---
 const MENU_PAGE = "bystro-download-page";
 const MENU_LINK = "bystro-download-link";
@@ -174,17 +286,20 @@ chrome.runtime.onInstalled.addListener(async () => {
   });
   chrome.alarms.create(STATUS_ALARM, { periodInMinutes: 1 });
   refreshStatus();
+  syncDetection();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create(STATUS_ALARM, { periodInMinutes: 1 });
   refreshStatus();
+  syncDetection();
 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === STATUS_ALARM) refreshStatus();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.rpcToken) refreshStatus();
+  if (area === "sync" && changes.detectMedia) syncDetection();
 });
 
 // The menu entries go straight to Bystro, regardless of the auto-intercept setting. The page
@@ -228,6 +343,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "status") {
     refreshStatus().then((r) => sendResponse({ state: r.state, message: r.message }));
+    return true;
+  }
+  if (message.type === "getMedia") {
+    // Our own pages only (the popup); a content script, whose sender.url is the web page, never
+    // reads the list.
+    if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(""))) return false;
+    const tabId = Number(message.tabId);
+    if (!Number.isInteger(tabId)) return false;
+    withMediaLock(() => loadMedia(tabId)).then(
+      (items) => sendResponse({ items }),
+      () => sendResponse({ items: [] })
+    );
+    return true;
+  }
+  if (message.type === "videoDownload") {
+    // From overlay.js. The page address comes from the browser (sender.tab), never from the
+    // page; only the video's own address is taken from the message and it is validated.
+    if (!sender.tab || !L.isInterceptableUrl(sender.tab.url)) return false;
+    getSettings()
+      .then(async (settings) => {
+        if (!settings.detectMedia) return { ok: false, message: "Video detection is off." };
+        const target = L.chooseVideoTarget(message.mediaUrl, sender.tab.url);
+        if (!target) return { ok: false, message: "Nothing downloadable on this page." };
+        return sendItemMessage({ url: target.url, referrer: sender.tab.url });
+      })
+      .then(sendResponse);
     return true;
   }
   if (message.type === "sendUrl") {

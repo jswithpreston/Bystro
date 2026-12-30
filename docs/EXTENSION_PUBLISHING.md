@@ -132,6 +132,7 @@ copying files, `node extension/build.mjs`).
 | `notifications` | Tell you a download was or was not handed over |
 | `alarms` | Refresh the "Bystro running" badge once a minute |
 | `cookies` + optional all-sites | Only if you turn on *Send cookies to Bystro* |
+| `webRequest` + optional all-sites | Only if you turn on *Detect videos and show a Download button* (off by default). Observe-only (never blocking or modifying a request): reads the response headers of media requests so the popup can list videos and the page can show a Download button. Reads headers only, never bodies; the per-tab list lives in session storage; nothing is sent anywhere except to the local Bystro app when the user clicks Download. The all-sites permission is requested when the toggle is switched on and given back when it is switched off |
 | host `http://127.0.0.1:18442/*` | The local Bystro app |
 
 ## Data collection permissions declaration
@@ -154,6 +155,12 @@ the developer or any third party. The policy must say exactly that, and be accur
   optional all-sites permission, are sent only to the local app, and are held in memory only (never
   written to disk, lost when Bystro quits). Turning the option off or resetting settings revokes the
   permission.
+- Video detection is opt-in. Until the user switches it on and grants the optional all-sites
+  permission, the extension has no access to any page and observes no requests (the manifest's
+  `webRequest` permission alone does not reach any site). When on, it reads only response headers of
+  media requests, keeps the list in session storage, and sends an address to the local app only on
+  a click. A content script (the Download button on videos) is registered only while both the
+  setting and the permission are on; turning either off unregisters it.
 - Stored by the extension: settings (in Firefox Sync storage: disabled domains, size threshold,
   toggles) and the pairing token (local storage only, never synced).
 - No data is sold or shared. Contact address for questions.

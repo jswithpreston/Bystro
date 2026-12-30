@@ -179,6 +179,99 @@ pageBtnEl.addEventListener("click", async () => {
   updatePageButtons();
 });
 
+// ---- detected media (opt-in video detection) -------------------------------------------
+
+const mediaEl = document.getElementById("media");
+const mediaListEl = document.getElementById("media-list");
+const mediaHintEl = document.getElementById("media-hint");
+const enableDetectEl = document.getElementById("enable-detect");
+
+function formatSize(bytes) {
+  if (!bytes) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let n = bytes;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return (i ? n.toFixed(1) : String(n)) + " " + units[i];
+}
+
+function renderMedia(items) {
+  mediaListEl.replaceChildren();
+  for (const item of items) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = item.name;
+    name.title = item.url;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = item.kind === "playlist" ? "stream" : formatSize(item.size) || item.type;
+    const btn = document.createElement("button");
+    btn.className = "btn";
+    btn.style.cssText = "margin:0;width:auto;padding:3px 9px";
+    btn.textContent = "Download";
+    const result = document.createElement("span");
+    result.className = "result";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      result.textContent = "";
+      try {
+        const r = await chrome.runtime.sendMessage({
+          type: "sendItem",
+          url: item.url,
+          name: item.name,
+          referrer: pageTab && pageTab.url,
+        });
+        result.className = "result " + (r.ok ? "res-ok" : "res-fail");
+        result.textContent = r.ok ? "queued" : "failed: " + r.message;
+      } catch (e) {
+        result.className = "result res-fail";
+        result.textContent = "failed";
+      }
+      btn.disabled = false;
+    });
+    li.append(name, badge, btn, result);
+    mediaListEl.append(li);
+  }
+  mediaEl.hidden = items.length === 0;
+  document.getElementById("media-summary").textContent =
+    `Detected on this page (${items.length}) - click to show`;
+}
+
+async function refreshMedia() {
+  if (!pageTab || !Number.isInteger(pageTab.id)) return;
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "getMedia", tabId: pageTab.id });
+    const items = (r && r.items) || [];
+    // Rebuild only when the list changed, so a click in progress is not wiped out.
+    const sig = items.map((x) => x.url).join("|");
+    if (sig !== refreshMedia.last) {
+      refreshMedia.last = sig;
+      renderMedia(items);
+    }
+  } catch (e) {
+    /* worker unreachable: leave the list as it is */
+  }
+}
+
+async function initMedia() {
+  const detecting =
+    currentSettings.detectMedia && (await chrome.permissions.contains({ origins: ["<all_urls>"] }));
+  mediaHintEl.hidden = detecting || !(pageTab && /^https?:/i.test(pageTab.url || ""));
+  if (!detecting) return;
+  refreshMedia();
+  setInterval(refreshMedia, 2500);
+}
+
+enableDetectEl.addEventListener("click", (e) => {
+  e.preventDefault();
+  chrome.runtime.openOptionsPage();
+  window.close();
+});
+
 function selectedItems() {
   return [...foundListEl.querySelectorAll("input[type=checkbox]:checked")].map(
     (cb) => found[Number(cb.dataset.index)]
@@ -284,4 +377,7 @@ sendSelectedEl.addEventListener("click", async () => {
   updatePageButtons();
 });
 
-initPage();
+initPage().then(async () => {
+  await loadSettings();
+  initMedia();
+});
