@@ -61,8 +61,64 @@ async function refreshStatus() {
 
 // ---- sending to Bystro -----------------------------------------------------------------
 
+const LAUNCH_COOLDOWN_MS = 30000;
+const LAUNCH_KEY = "bystroLastLaunch";
+let lastLaunchMem = 0;
+let ensureInFlight = null;
+
+async function getLastLaunch() {
+  try {
+    const v = (await chrome.storage.session.get(LAUNCH_KEY))[LAUNCH_KEY];
+    if (typeof v === "number") return Math.max(v, lastLaunchMem);
+  } catch (e) {
+    /* storage.session unavailable: use memory */
+  }
+  return lastLaunchMem;
+}
+
+// Opens bystro:// in a background tab so the OS starts the registered handler, then closes it.
+async function launchBystro() {
+  if (Date.now() - (await getLastLaunch()) < LAUNCH_COOLDOWN_MS) return; // just keep polling
+  lastLaunchMem = Date.now();
+  try {
+    await chrome.storage.session.set({ [LAUNCH_KEY]: lastLaunchMem });
+  } catch (e) {
+    /* memory fallback */
+  }
+  try {
+    const tab = await chrome.tabs.create({ url: "bystro://wake", active: false });
+    setTimeout(() => {
+      try {
+        Promise.resolve(chrome.tabs.remove(tab.id)).catch(() => {});
+      } catch (e) {
+        /* tab already gone */
+      }
+    }, 3000);
+  } catch (e) {
+    /* no handler or tabs blocked: the wait below will time out */
+  }
+}
+
+// Concurrent sends share one start-and-wait.
+function ensureBystro() {
+  if (!ensureInFlight) {
+    ensureInFlight = (async () => {
+      const token = await getToken();
+      return L.ensureBystroRunning({
+        ping: () => L.rpc("ping", {}, token),
+        launch: launchBystro,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: () => Date.now(),
+      });
+    })().finally(() => {
+      ensureInFlight = null;
+    });
+  }
+  return ensureInFlight;
+}
+
 // Throws an Error whose `.state` is the failing RPC state.
-async function sendToBystro({ url, filename, referrer }) {
+async function sendToBystro({ url, filename, referrer, confirm }) {
   const settings = await getSettings();
   const params = L.buildCatchParams({
     url,
@@ -70,8 +126,13 @@ async function sendToBystro({ url, filename, referrer }) {
     referrer,
     cookies: settings.sendCookies && L.isInterceptableUrl(url) ? await getCookiesForUrl(url) : "",
     userAgent: navigator.userAgent,
+    confirm,
   });
-  const r = await L.rpc("catch_download", params, await getToken());
+  let r = await L.rpc("catch_download", params, await getToken());
+  if (r.state === "unreachable" && settings.autoLaunch) {
+    const up = await ensureBystro();
+    if (up.ok) r = await L.rpc("catch_download", params, await getToken());
+  }
   if (r.state !== "ok") {
     const err = new Error(r.message || "Bystro rejected the download");
     err.state = r.state;
@@ -100,13 +161,15 @@ chrome.downloads.onCreated.addListener(async (item) => {
     return; // already finished or gone
   }
 
+  let result;
   try {
-    await sendToBystro({
+    result = await sendToBystro({
       // finalUrl is the post-redirect URL; the filename is often not decided yet at this
       // point, so when it's empty Bystro takes the name from the response headers.
       url: item.finalUrl || item.url,
       filename: L.fileNameFromPath(item.filename),
       referrer: item.referrer,
+      confirm: settings.confirmMode === "off" ? undefined : settings.confirmMode,
     });
   } catch (err) {
     console.warn("Bystro could not take the download:", err.message);
@@ -115,7 +178,12 @@ chrome.downloads.onCreated.addListener(async (item) => {
     } catch (e) {
       /* ignore */
     }
-    showNotification("Bystro unavailable - using the browser", failureMessage(err));
+    showNotification(
+      "Bystro unavailable - using the browser",
+      err.state === "unreachable" && settings.autoLaunch
+        ? "Bystro could not be started, so the browser is downloading this itself."
+        : failureMessage(err)
+    );
     refreshStatus();
     return;
   }
@@ -136,11 +204,57 @@ chrome.downloads.onCreated.addListener(async (item) => {
   } catch (e) {
     /* ignore */
   }
-  showNotification(
-    "Bystro download started",
-    `${L.fileNameFromPath(item.filename) || "File"} sent to Bystro`
-  );
+  // "browser": the confirm popup is the feedback; "app": the Bystro window is; "off": notify.
+  let shown = settings.confirmMode === "app";
+  if (settings.confirmMode === "browser" && result && result.download_id) {
+    shown = await openConfirmWindow(result.download_id);
+  }
+  if (!shown) {
+    showNotification(
+      "Bystro download started",
+      `${L.fileNameFromPath(item.filename) || "File"} sent to Bystro`
+    );
+  }
 });
+
+// ---- confirm popup (IDM style) ---------------------------------------------------------
+
+const MAX_CONFIRM_WINDOWS = 4;
+const confirmWindows = new Set();
+const CONFIRM_W = 500;
+const CONFIRM_H = 360;
+
+chrome.windows.onRemoved.addListener((id) => confirmWindows.delete(id));
+
+// Resolves true when a popup is showing (or deliberately skipped because too many are open),
+// false when it could not be opened. Never throws: the interception must not depend on it.
+async function openConfirmWindow(downloadId) {
+  if (confirmWindows.size >= MAX_CONFIRM_WINDOWS) return true; // the download just continues
+  try {
+    const opts = {
+      url: chrome.runtime.getURL("confirm.html?id=" + encodeURIComponent(downloadId)),
+      type: "popup",
+      width: CONFIRM_W,
+      height: CONFIRM_H,
+      focused: true,
+    };
+    try {
+      const w = await chrome.windows.getLastFocused();
+      if (w && Number.isFinite(w.left) && Number.isFinite(w.top)) {
+        opts.left = Math.max(0, Math.round(w.left + ((w.width || CONFIRM_W) - CONFIRM_W) / 2));
+        opts.top = Math.max(0, Math.round(w.top + ((w.height || CONFIRM_H) - CONFIRM_H) / 2));
+      }
+    } catch (e) {
+      /* no focused window: let the browser place it */
+    }
+    const win = await chrome.windows.create(opts);
+    if (win && win.id !== undefined) confirmWindows.add(win.id);
+    return true;
+  } catch (e) {
+    console.warn("Could not open the confirm window:", e && e.message);
+    return false;
+  }
+}
 
 // ---- media detection (opt-in) ----------------------------------------------------------
 // With "Detect videos" on and the all-sites permission granted, the worker watches response

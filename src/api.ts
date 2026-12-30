@@ -52,6 +52,8 @@ export const deleteDownload = (id: string) => invoke<void>("delete_download", { 
 export const openDownload = (id: string) => invoke<void>("open_download", { id });
 export const revealDownload = (id: string) => invoke<void>("reveal_download", { id });
 export const retryDownload = (id: string) => invoke<void>("retry_download", { id });
+export const confirmDownload = (id: string) => invoke<void>("confirm_download", { id });
+export const discardDownload = (id: string) => invoke<void>("discard_download", { id });
 /** Most recent log lines from the engine, newest first. */
 export const getLogs = (limit = 200) => invoke<string[]>("get_logs", { limit });
 export const clearCompleted = () => invoke<number>("clear_completed");

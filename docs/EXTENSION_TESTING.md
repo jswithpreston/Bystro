@@ -64,6 +64,15 @@ If the page has `blob:` videos the popup says how many were skipped and why.
    **Expected:** "Bystro is running but this extension is not paired"; the page button is disabled with
    that reason; browser downloads still work in Firefox.
 
+## 7. Bystro is started automatically
+
+1. Quit Bystro completely (tray icon included), then click a download link in Zen/Firefox.
+   **Expected:** Firefox asks once whether to open Bystro for `bystro://` links; tick "always allow".
+   Bystro starts minimized, and the download is taken over (confirm popup, then it runs in Bystro).
+   Repeat: no prompt, same result. A blank tab may flash and closes itself within seconds.
+2. Turn off "Start Bystro automatically" in settings, quit Bystro, click a download.
+   **Expected:** nothing is launched; the browser downloads the file itself.
+
 ## Report
 
 If a step does not match, note the step number, the site and the text shown, and open an issue at
@@ -80,3 +89,11 @@ https://github.com/jswithpreston/Bystro/issues.
 4. On YouTube or TikTok the button sends the page address (yt-dlp does the work).
 5. Switch the setting off: the button disappears and the all-sites permission is given back.
 
+
+## Confirm popup when Bystro takes over a download
+
+1. In Zen/Firefox, with Bystro running and the extension paired, click a download link (setting *When Bystro takes over a download*: **Ask in a browser popup**, the default).
+2. **Expected:** a small Bystro window appears in front of the browser showing the file name, host, size, a live progress bar and speed. The download is already running. No extension notification appears.
+3. **Cancel** (or Escape) stops it and deletes the file and everything written; the Bystro list no longer shows it. **Start download** keeps it and closes the window. Closing the window with the X also keeps the download.
+4. Choose **Ask in the Bystro window**: the dialog appears inside Bystro instead and no browser popup opens.
+5. Choose **Do not ask**: downloads start in Bystro without a dialog and the "Bystro download started" notification shows.

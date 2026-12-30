@@ -631,6 +631,22 @@ pub fn add_magnet_link(
 /// Handle command-line arguments the OS gives Bystro when it is the default handler:
 /// `magnet:` links and paths to `.torrent` files. Everything else is ignored. Returns the
 /// ids that were added.
+/// True when the only meaningful launch argument is the `bystro://wake` link a browser
+/// extension opens to start the app: the window must then stay in the background.
+pub fn is_background_wake(args: &[String]) -> bool {
+    let mut wake = false;
+    for a in args.iter().skip(1) {
+        if a.eq_ignore_ascii_case("bystro://wake") || a.eq_ignore_ascii_case("bystro://wake/") {
+            wake = true;
+        } else if a.len() >= 7 && a[..7].eq_ignore_ascii_case("magnet:")
+            || a.to_ascii_lowercase().ends_with(".torrent")
+        {
+            return false;
+        }
+    }
+    wake
+}
+
 pub fn handle_launch_args(
     db: &Database,
     manager: &crate::download_manager::DownloadManager,
@@ -692,6 +708,35 @@ pub async fn discard(id: &str, save_dirs: &[PathBuf], temp_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn argv(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn background_wake_detection() {
+        assert!(is_background_wake(&argv(&["bystro", "bystro://wake"])));
+        assert!(!is_background_wake(&argv(&["bystro"])));
+        assert!(!is_background_wake(&argv(&[
+            "bystro",
+            "bystro://wake",
+            "magnet:?xt=urn:btih:abc"
+        ])));
+        assert!(!is_background_wake(&argv(&["bystro", "a.torrent"])));
+    }
+
+    #[test]
+    fn wake_link_is_not_a_torrent_argument() {
+        let dir = std::env::temp_dir().join(format!("bystro-wk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::init(dir.join("t.db").to_str().unwrap()).unwrap();
+        let m = crate::download_manager::DownloadManager::new(
+            db.clone(),
+            dir.join("tmp"),
+            dir.join("dl"),
+        );
+        assert!(handle_launch_args(&db, &m, &argv(&["bystro", "bystro://wake"])).is_empty());
+    }
 
     fn bencode_torrent(name: &str, files: &[(&[&str], u64)]) -> Vec<u8> {
         // Minimal v1 torrent with piece hashes of zeros (never downloaded in unit tests).

@@ -109,13 +109,30 @@ pub async fn delete_download(state: State<'_, AppState>, id: String) -> Result<(
     state.manager.delete(&id).await
 }
 
+/// The user pressed Start in the confirmation dialog: the download carries on.
+#[tauri::command]
+pub async fn confirm_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.manager.confirm(&id);
+    Ok(())
+}
+
+/// The user pressed Cancel in the confirmation dialog: stop it and delete what it wrote.
+#[tauri::command]
+pub async fn discard_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.manager.discard(&id).await
+}
+
 #[tauri::command]
 pub async fn get_state(state: State<'_, AppState>) -> Result<StateDto, String> {
     let rows = state.db.get_all_downloads().map_err(|e| e.to_string())?;
     let segs = state.db.get_all_segments().map_err(|e| e.to_string())?;
     let downloads = {
         let t = state.speeds.lock().unwrap_or_else(|e| e.into_inner());
-        build_dtos(rows, &segs, &t)
+        let mut dtos = build_dtos(rows, &segs, &t);
+        for d in &mut dtos {
+            d.awaiting_confirm = state.manager.is_awaiting_confirmation(&d.id);
+        }
+        dtos
     };
     let settings = state.manager.settings();
     let logs = state.db.get_recent_logs(50).map_err(|e| e.to_string())?;

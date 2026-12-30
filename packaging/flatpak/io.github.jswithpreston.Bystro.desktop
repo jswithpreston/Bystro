@@ -8,6 +8,6 @@ Icon=io.github.jswithpreston.Bystro
 Terminal=false
 Categories=Network;FileTransfer;
 Keywords=download;accelerator;parallel;torrent;magnet;yt-dlp;
-MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+MimeType=x-scheme-handler/magnet;x-scheme-handler/bystro;application/x-bittorrent;
 StartupNotify=true
 StartupWMClass=io.github.jswithpreston.Bystro

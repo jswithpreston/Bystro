@@ -168,3 +168,106 @@ test("rpc maps daemon responses to states and sends the bearer token", async () 
   );
   assert.deepEqual([rpcErr.state, rpcErr.message], ["error", "bad url"]);
 });
+
+test("confirmMode defaults to browser; minFileSize defaults to 0", () => {
+  assert.equal(L.DEFAULT_SETTINGS.confirmMode, "browser");
+  assert.equal(L.DEFAULT_SETTINGS.minFileSize, 0);
+  assert.equal(L.normalizeSettings({}).confirmMode, "browser");
+  assert.equal(L.normalizeSettings({}).minFileSize, 0);
+  assert.equal(L.normalizeSettings({ minFileSize: 1048576 }).minFileSize, 1048576);
+});
+
+test("normalizeSettings keeps the three confirm modes and maps anything else to browser", () => {
+  for (const m of ["browser", "app", "off"])
+    assert.equal(L.normalizeSettings({ confirmMode: m }).confirmMode, m);
+  assert.equal(L.normalizeSettings({ confirmMode: "x" }).confirmMode, "browser");
+  assert.equal(L.normalizeSettings({ confirmMode: true }).confirmMode, "browser");
+});
+
+test("a legacy askBeforeDownload:false becomes confirmMode off; an explicit mode wins", () => {
+  assert.equal(L.normalizeSettings({ askBeforeDownload: false }).confirmMode, "off");
+  assert.equal(L.normalizeSettings({ askBeforeDownload: true }).confirmMode, "browser");
+  assert.equal(
+    L.normalizeSettings({ askBeforeDownload: false, confirmMode: "app" }).confirmMode,
+    "app"
+  );
+  assert.equal("askBeforeDownload" in L.normalizeSettings({}), false);
+});
+
+test("sanitizeSettingsUpdate accepts confirmMode only as one of the three modes", () => {
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "app" }), { confirmMode: "app" });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "off" }), { confirmMode: "off" });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "nope" }), {});
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: true }), {});
+  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: false }), {});
+});
+
+test("buildCatchParams sends confirm only for browser or app (true means app)", () => {
+  const u = "https://a.com/f";
+  assert.equal(L.buildCatchParams({ url: u, confirm: "browser" }).confirm, "browser");
+  assert.equal(L.buildCatchParams({ url: u, confirm: "app" }).confirm, "app");
+  assert.equal(L.buildCatchParams({ url: u, confirm: true }).confirm, "app");
+  for (const c of [undefined, false, "off", "yes", ""])
+    assert.equal("confirm" in L.buildCatchParams({ url: u, confirm: c }), false);
+});
+
+test("interceptDecision with the default settings takes a tiny file", () => {
+  const s = L.normalizeSettings({});
+  const item = { url: "https://a.com/f.zip", state: "in_progress", totalBytes: 10 };
+  assert.ok(L.interceptDecision(item, s).intercept);
+});
+
+// ---- ensureBystroRunning -----------------------------------------------------------------
+
+function fakeEnv(states) {
+  let t = 0;
+  let pings = 0;
+  let launches = 0;
+  return {
+    stats: () => ({ pings, launches, t }),
+    deps: {
+      ping: async () => ({ state: states[Math.min(pings++, states.length - 1)] }),
+      launch: async () => {
+        launches++;
+      },
+      sleep: async (ms) => {
+        t += ms;
+      },
+      now: () => t,
+    },
+  };
+}
+
+test("ensureBystroRunning: already up does not launch", async () => {
+  const e = fakeEnv(["ok"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: false });
+  assert.equal(e.stats().launches, 0);
+});
+
+test("ensureBystroRunning: unauthorized counts as up", async () => {
+  const e = fakeEnv(["unauthorized"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: false });
+  assert.equal(e.stats().launches, 0);
+});
+
+test("ensureBystroRunning: comes up after a few polls, launching once", async () => {
+  const e = fakeEnv(["unreachable", "unreachable", "unreachable", "unreachable", "ok"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: true });
+  assert.equal(e.stats().launches, 1);
+});
+
+test("ensureBystroRunning: times out when it never comes up", async () => {
+  const e = fakeEnv(["unreachable"]);
+  const r = await L.ensureBystroRunning({ ...e.deps, timeoutMs: 5000, pollMs: 500 });
+  assert.deepEqual(r, { ok: false, launched: true, reason: "timeout" });
+  assert.equal(e.stats().launches, 1);
+  assert.ok(e.stats().t >= 5000);
+});
+
+test("autoLaunch defaults to true and is sanitized", () => {
+  assert.equal(L.DEFAULT_SETTINGS.autoLaunch, true);
+  assert.equal(L.normalizeSettings({}).autoLaunch, true);
+  assert.equal(L.normalizeSettings({ autoLaunch: false }).autoLaunch, false);
+  assert.deepEqual(L.sanitizeSettingsUpdate({ autoLaunch: false }), { autoLaunch: false });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ autoLaunch: "no" }), {});
+});

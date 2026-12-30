@@ -12,10 +12,14 @@
   const DEFAULT_SETTINGS = Object.freeze({
     disabledDomains: [],
     autoIntercept: true,
-    minFileSize: 1024 * 1024, // 1 MB; 0 means "intercept everything"
+    minFileSize: 0, // 0 = intercept every file
+    confirmMode: "browser", // "browser" popup | "app" (inside Bystro) | "off"
     sendCookies: false, // opt-in: needs the optional all-sites permission
     detectMedia: false, // opt-in: list videos seen on a page and show a Download button on them
+    autoLaunch: true, // start Bystro (via a bystro:// link) when a send finds it not running
   });
+
+  const CONFIRM_MODES = ["browser", "app", "off"];
 
   function isDomain(d) {
     return typeof d === "string" && d.length <= 253 && DOMAIN_RE.test(d);
@@ -32,8 +36,14 @@
       autoIntercept: s.autoIntercept !== false,
       // `??`-style: a stored 0 is a real choice ("all files"), not "unset".
       minFileSize: Number.isFinite(min) && min >= 0 ? min : DEFAULT_SETTINGS.minFileSize,
+      confirmMode: CONFIRM_MODES.includes(s.confirmMode)
+        ? s.confirmMode
+        : s.confirmMode === undefined && s.askBeforeDownload === false
+          ? "off"
+          : "browser",
       sendCookies: s.sendCookies === true,
       detectMedia: s.detectMedia === true,
+      autoLaunch: s.autoLaunch !== false,
     };
   }
 
@@ -47,8 +57,10 @@
       ).slice(0, MAX_DISABLED_DOMAINS);
     }
     if (typeof update.autoIntercept === "boolean") out.autoIntercept = update.autoIntercept;
+    if (CONFIRM_MODES.includes(update.confirmMode)) out.confirmMode = update.confirmMode;
     if (typeof update.sendCookies === "boolean") out.sendCookies = update.sendCookies;
     if (typeof update.detectMedia === "boolean") out.detectMedia = update.detectMedia;
+    if (typeof update.autoLaunch === "boolean") out.autoLaunch = update.autoLaunch;
     const min = Number(update.minFileSize);
     if (update.minFileSize !== undefined && Number.isFinite(min) && min >= 0) {
       out.minFileSize = Math.floor(min);
@@ -116,6 +128,8 @@
     if (o.referrer) p.referrer = o.referrer;
     if (o.cookies) p.cookies = o.cookies;
     if (o.userAgent) p.user_agent = o.userAgent;
+    if (o.confirm === true || o.confirm === "app") p.confirm = "app";
+    else if (o.confirm === "browser") p.confirm = "browser";
     return p;
   }
 
@@ -239,7 +253,27 @@
     return isSendableUrl(pageUrl) ? { url: pageUrl, viaPage: true } : null;
   }
 
+  // Make sure the Bystro app is up. Dependency-injected so it is testable without a browser:
+  // ping() -> { state }, launch() starts the app, sleep(ms) waits, now() -> ms.
+  // "unauthorized" counts as up (the app answers; pairing is a separate problem).
+  async function ensureBystroRunning(deps) {
+    const { ping, launch, sleep, now, timeoutMs = 25000, pollMs = 600 } = deps;
+    const isUp = async () => {
+      const r = await ping();
+      return !!r && (r.state === "ok" || r.state === "unauthorized");
+    };
+    if (await isUp()) return { ok: true, launched: false };
+    const start = now();
+    await launch();
+    while (now() - start < timeoutMs) {
+      await sleep(pollMs);
+      if (await isUp()) return { ok: true, launched: true };
+    }
+    return { ok: false, launched: true, reason: "timeout" };
+  }
+
   const api = {
+    ensureBystroRunning,
     RPC_URL,
     MAX_DISABLED_DOMAINS,
     DEFAULT_SETTINGS,

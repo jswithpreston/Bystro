@@ -44,6 +44,10 @@ not been checked.
   xdg-mime query default x-scheme-handler/magnet     # should print Bystro.desktop
   ```
 
+- The desktop entry also claims the `bystro://` scheme. The browser extension uses it to start
+  Bystro by itself when a download needs it and the app is not running. Firefox asks once whether
+  to open Bystro; tick "always allow" so it does not ask again.
+
   The desktop file name depends on the package (`Bystro.desktop` for the Tauri rpm/deb; the
   Flatpak uses `io.github.jswithpreston.Bystro.desktop`). Check with
   `ls /usr/share/applications | grep -i bystro`.

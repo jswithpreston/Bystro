@@ -388,3 +388,73 @@ async fn magnet_and_ftp_links_are_accepted_and_stored_with_their_kind() {
         assert_eq!(v["error"]["code"], -32602, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn catch_download_echoes_the_confirm_flag() {
+    let url = file_server(vec![7u8; 4096]).await;
+    let d = Daemon::start().await;
+
+    let v = d
+        .rpc("catch_download", json!({"url": url, "confirm": true}))
+        .await;
+    assert_eq!(v["result"]["status"], "started", "{v}");
+    assert_eq!(v["result"]["confirm"], true, "{v}");
+    assert_eq!(v["result"]["confirm_mode"], "app", "{v}");
+
+    let v = d.rpc("catch_download", json!({"url": url})).await;
+    assert_eq!(v["result"]["status"], "started", "{v}");
+    assert_eq!(v["result"]["confirm"], false, "{v}");
+    assert_eq!(v["result"]["confirm_mode"], "none", "{v}");
+}
+
+#[tokio::test]
+async fn browser_confirm_status_and_discard() {
+    let url = file_server(vec![7u8; 4096]).await;
+    let d = Daemon::start().await;
+
+    let v = d
+        .rpc("catch_download", json!({"url": url, "confirm": "browser"}))
+        .await;
+    assert_eq!(v["result"]["confirm"], true, "{v}");
+    assert_eq!(v["result"]["confirm_mode"], "browser", "{v}");
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+
+    let s = d.rpc("download_status", json!({"id": id})).await;
+    assert_eq!(s["result"]["id"], id.as_str(), "{s}");
+    assert!(s["result"]["save_dir"].as_str().is_some(), "{s}");
+    assert!(s["result"]["total_size"].is_number(), "{s}");
+    let s = d.rpc("download_status", json!({"id": "nope"})).await;
+    assert_eq!(s["error"]["code"], -32004, "{s}");
+
+    let v = d.rpc("discard_download", json!({"id": id})).await;
+    assert_eq!(v["result"]["ok"], true, "{v}");
+    let mut gone = false;
+    for _ in 0..100 {
+        if d.db.get_download(&id).unwrap().is_none() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "row was not deleted");
+
+    let v = d.rpc("discard_download", json!({"id": id})).await;
+    assert_eq!(v["error"]["code"], -32004, "{v}");
+}
+
+#[tokio::test]
+async fn confirm_download_clears_pending_state() {
+    let url = file_server(vec![7u8; 4096]).await;
+    let d = Daemon::start().await;
+    let v = d
+        .rpc("catch_download", json!({"url": url, "confirm": "browser"}))
+        .await;
+    let id = v["result"]["download_id"].as_str().unwrap().to_string();
+    let v = d.rpc("confirm_download", json!({"id": id})).await;
+    assert_eq!(v["result"]["ok"], true, "{v}");
+    let v = d.rpc("confirm_download", json!({"id": "unknown"})).await;
+    assert_eq!(v["result"]["ok"], true, "{v}");
+    let v = d.rpc("discard_download", json!({"id": id})).await;
+    assert_eq!(v["error"]["code"], -32004, "{v}");
+    assert!(d.db.get_download(&id).unwrap().is_some());
+}

@@ -32,6 +32,26 @@ pub struct DownloadManager {
     contexts: Arc<Mutex<HashMap<String, RequestContext>>>,
     /// Global bandwidth limit shared by every worker of every download.
     limiter: RateLimiter,
+    /// Downloads the browser extension took over that are already running but wait for the user
+    /// to press Start or Cancel in the app's confirmation dialog. Memory only.
+    awaiting: Arc<Mutex<Confirmations>>,
+}
+
+/// The "waiting for the user" registry. `fresh` lists requests the window has not yet been
+/// raised for.
+#[derive(Default)]
+struct Confirmations {
+    /// id -> who answers: the app's dialog or the browser's popup.
+    pending: HashMap<String, ConfirmMode>,
+    /// App-mode requests the window has not yet been raised for.
+    fresh: Vec<String>,
+}
+
+/// Where the Start / Cancel answer comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmMode {
+    App,
+    Browser,
 }
 
 impl DownloadManager {
@@ -43,9 +63,66 @@ impl DownloadManager {
             running: Arc::new(Mutex::new(HashMap::new())),
             contexts: Arc::new(Mutex::new(HashMap::new())),
             limiter: RateLimiter::unlimited(),
+            awaiting: Arc::new(Mutex::new(Confirmations::default())),
         };
         this.limiter.set_rate(this.settings().global_speed_limit);
         this
+    }
+
+    fn confirmations(&self) -> std::sync::MutexGuard<'_, Confirmations> {
+        self.awaiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Mark a running download as waiting for the user's Start / Cancel answer.
+    pub fn request_confirmation(&self, id: &str) {
+        self.request_confirmation_mode(id, ConfirmMode::App);
+    }
+
+    /// Like `request_confirmation`, for the given answering side. Browser-mode entries never
+    /// show the app dialog nor raise the window.
+    pub fn request_confirmation_mode(&self, id: &str, mode: ConfirmMode) {
+        let mut c = self.confirmations();
+        if c.pending.insert(id.to_string(), mode).is_none() && mode == ConfirmMode::App {
+            c.fresh.push(id.to_string());
+        }
+    }
+
+    /// True only for downloads waiting on the APP's dialog.
+    pub fn is_awaiting_confirmation(&self, id: &str) -> bool {
+        self.confirmations().pending.get(id) == Some(&ConfirmMode::App)
+    }
+
+    /// True for any download waiting on an answer (app or browser).
+    pub fn is_pending_confirmation(&self, id: &str) -> bool {
+        self.confirmations().pending.contains_key(id)
+    }
+
+    /// The effective save directory (the configured one when absolute, else the default).
+    pub fn save_directory(&self) -> PathBuf {
+        self.effective_save_dir()
+    }
+
+    /// The user pressed Start: the download simply carries on.
+    pub fn confirm(&self, id: &str) {
+        let mut c = self.confirmations();
+        c.pending.remove(id);
+        c.fresh.retain(|f| f != id);
+    }
+
+    /// True once per batch of new requests, so the window is raised once, not every tick.
+    pub fn take_fresh_confirmations(&self) -> bool {
+        !std::mem::take(&mut self.confirmations().fresh).is_empty()
+    }
+
+    /// The user pressed Cancel: stop the download and remove everything it wrote, including a
+    /// file that already finished while the dialog was open.
+    pub async fn discard(&self, id: &str) -> Result<(), String> {
+        self.confirm(id);
+        self.stop_and_wait(id).await;
+        if let Ok(path) = self.finished_file(id) {
+            std::fs::remove_file(path).ok();
+        }
+        self.delete(id).await
     }
 
     pub fn limiter(&self) -> &RateLimiter {
@@ -221,7 +298,7 @@ impl DownloadManager {
                     this.db.update_status(&id, "paused").ok();
                 }
                 Err(e) => {
-                    let msg = format!("{e:#}");
+                    let msg = crate::download_engine::with_network_hint(&format!("{e:#}"));
                     tracing::error!("Download [{id}] failed: {msg}");
                     this.db.set_failed(&id, &msg).ok();
                     this.db.log(&format!("Download [{id}] failed: {msg}")).ok();
@@ -307,6 +384,7 @@ impl DownloadManager {
 
     /// Cancel workers, remove the partial file and delete the row.
     pub async fn delete(&self, id: &str) -> Result<(), String> {
+        self.confirm(id);
         self.stop_and_wait(id).await;
         self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
@@ -357,5 +435,26 @@ mod tests {
             effective_connections(Some(999), 999),
             crate::segment_allocator::MAX_CONNECTIONS
         );
+    }
+
+    #[test]
+    fn confirmation_modes_are_separate() {
+        let dir = std::env::temp_dir().join(format!("bystro-cm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::init(dir.join("t.db").to_str().unwrap()).unwrap();
+        let m = DownloadManager::new(db, dir.join("tmp"), dir.join("dl"));
+        m.request_confirmation_mode("a", ConfirmMode::App);
+        m.request_confirmation_mode("b", ConfirmMode::Browser);
+        assert!(m.is_awaiting_confirmation("a"));
+        assert!(!m.is_awaiting_confirmation("b"));
+        assert!(m.is_pending_confirmation("a") && m.is_pending_confirmation("b"));
+        assert!(m.take_fresh_confirmations());
+        assert!(!m.take_fresh_confirmations());
+        m.request_confirmation_mode("c", ConfirmMode::Browser);
+        assert!(!m.take_fresh_confirmations());
+        m.confirm("a");
+        m.confirm("b");
+        assert!(!m.is_pending_confirmation("a") && !m.is_pending_confirmation("b"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

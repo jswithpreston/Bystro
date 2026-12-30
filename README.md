@@ -15,7 +15,7 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 ## ✨ Features
 
 - **⚡ Parallel Range Downloads** — Up to 32 concurrent TCP workers with dynamic byte-range splitting
-- **🌐 Browser Integration** — The Bystro Firefox extension hands browser downloads to the local daemon (Firefox only; there is no Chrome extension)
+- **🌐 Browser Integration** — The Bystro Firefox extension hands browser downloads to the local daemon and starts Bystro itself when it is not running (Firefox only; there is no Chrome extension)
 - **💾 Crash-Resilient State** — Embedded SQLite persists progress; resume interrupted downloads instantly
 - **📊 Real-Time Telemetry** — Live segment visualizer showing speed, progress, and active connections
 - **🗂️ Auto-categorization** — Files are sorted into categories by extension and MIME type (a fixed rule set, not AI). The optional AI Organizer is advisory only and is currently disabled until in-app API-key support exists
@@ -131,7 +131,7 @@ test harness for Playwright and is never released.
    `extension/dist/firefox/manifest.json` (needs Firefox 140 or newer; it is removed when Firefox
    restarts). Publishing and signing: [docs/EXTENSION_PUBLISHING.md](docs/EXTENSION_PUBLISHING.md).
 2. **Pair it once:** in the Bystro app open *Browser Integration*, copy the key, and paste it into the extension's settings page. Bystro rejects any request without it.
-3. Click a download link. The extension pauses the browser's copy and sends the URL to `http://127.0.0.1:18442` (`catch_download`); Bystro reads the real size and name from the server and starts the parallel download. If Bystro isn't running, the browser download continues as normal.
+3. Click a download link. The extension pauses the browser's copy and sends the URL to `http://127.0.0.1:18442` (`catch_download`); Bystro reads the real size and name from the server and starts the parallel download. By default Bystro takes every download (no minimum size) and a small Bystro popup window opens in front of the browser, IDM style: the file name, size and live progress, with **Start download** (keep) or **Cancel** (stop and delete everything written); the download is already running behind it. In the extension settings (*When Bystro takes over a download*) you can ask in the Bystro window instead, or not ask at all. If Bystro isn't running, the browser download continues as normal.
 
 Logged-in or signed-URL downloads need *Settings → Send cookies to Bystro* (grants the optional all-sites permission). Cookies are kept in memory only, so such a download can't be resumed after Bystro restarts. Links on pages where interception is blocked can be sent from the popup or the right-click menu.
 

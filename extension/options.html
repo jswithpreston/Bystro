@@ -232,6 +232,25 @@
         </div>
         <div class="setting">
           <div class="setting-info">
+            <span class="setting-title">When Bystro takes over a download</span>
+            <span class="setting-desc"
+              >Bystro starts the download at once. In a browser popup (like IDM) or in the Bystro
+              window you can Start (keep) or Cancel (delete what was downloaded); Off just shows a
+              notification</span
+            >
+          </div>
+          <select
+            id="confirm-mode"
+            class="input-group"
+            aria-label="When Bystro takes over a download"
+          >
+            <option value="browser">Ask in a browser popup</option>
+            <option value="app">Ask in the Bystro window</option>
+            <option value="off">Do not ask</option>
+          </select>
+        </div>
+        <div class="setting">
+          <div class="setting-info">
             <span class="setting-title">Minimum file size</span>
             <span class="setting-desc">Only accelerate files larger than this threshold</span>
           </div>
@@ -257,6 +276,24 @@
             >
           </div>
           <button id="toggle-detect" class="toggle" aria-label="Detect videos"></button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Starting Bystro</div>
+        <div class="setting">
+          <div class="setting-info">
+            <span class="setting-title">Start Bystro automatically when a download needs it</span>
+            <span class="setting-desc"
+              >When Bystro is not running, the extension opens a bystro:// link on this computer to
+              start it. Firefox asks once whether to open Bystro; tick "always allow".</span
+            >
+          </div>
+          <button
+            id="toggle-launch"
+            class="toggle"
+            aria-label="Start Bystro automatically"
+          ></button>
         </div>
       </div>
 

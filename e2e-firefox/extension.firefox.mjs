@@ -286,7 +286,12 @@ test("pairing through the options page UI stores the token", async () => {
   assert.equal(stored, daemonInfo.token);
 });
 
+// The default confirm mode ("browser") opens a popup window; tests that are not about it turn it off.
+const setConfirmMode = (mode) =>
+  inExtension((m) => chrome.storage.sync.set({ confirmMode: m }), mode);
+
 test("a paired extension hands a Firefox download to Bystro and the file arrives intact", async () => {
+  await setConfirmMode("off");
   await clickDownload();
   await poll(
     async () => savedFiles(),
@@ -302,6 +307,106 @@ test("a paired extension hands a Firefox download to Bystro and the file arrives
   await poll(browserDownloads, (d) => Array.isArray(d) && d.length === 0);
   await sleep(1000);
   assert.deepEqual(ffFiles(), [], "Firefox must not keep its own copy");
+});
+
+// ---- confirm popup (IDM style) -----------------------------------------------------------
+
+const allRows = () => {
+  const db = new DatabaseSync(join(tmp, "data", "bystro.db"), { readOnly: true });
+  try {
+    return db.prepare("SELECT url, name FROM downloads").all();
+  } finally {
+    db.close();
+  }
+};
+const partials = () =>
+  existsSync(daemonInfo.saveDir)
+    ? readdirSync(daemonInfo.saveDir).filter((f) => f.endsWith(".part") || f.includes(".bystro"))
+    : [];
+
+// Clicks the fixture download in the web tab and returns once the confirm popup window is open
+// and focused by the driver. Returns the popup handle.
+async function openConfirmPopup() {
+  await setConfirmMode("browser");
+  await driver.switchTo().window(webTab);
+  const known = new Set(await driver.getAllWindowHandles());
+  await clickDownload();
+  let handle;
+  await poll(
+    async () => (await driver.getAllWindowHandles()).filter((h) => !known.has(h)),
+    (n) => (handle = n[0]) !== undefined,
+    20_000
+  );
+  await driver.switchTo().window(handle);
+  await driver.wait(
+    until.elementTextContains(driver.findElement(By.id("name")), "big.bin"),
+    20_000
+  );
+  assert.match(await driver.getCurrentUrl(), /confirm\.html\?id=[0-9a-f-]{36}$/);
+  assert.equal(await driver.findElement(By.id("bar")).getAttribute("role"), "progressbar");
+  assert.match(await driver.findElement(By.id("host")).getText(), /^127\.0\.0\.1:\d+$/);
+  return handle;
+}
+
+test("the confirm popup opens in front, shows the running download, and Cancel deletes everything", async () => {
+  const filesBefore = savedFiles();
+  const rowsBefore = allRows().length;
+  const popup = await openConfirmPopup();
+  // The download is already running in Bystro when the popup opens.
+  await poll(
+    async () => allRows().length,
+    (n) => n === rowsBefore + 1,
+    20_000
+  );
+  await driver.findElement(By.id("cancel")).click();
+  await poll(
+    async () => (await driver.getAllWindowHandles()).includes(popup),
+    (open) => !open,
+    15_000
+  ).catch(() => {});
+  await driver.switchTo().window(webTab);
+  await poll(
+    async () => allRows().length,
+    (n) => n === rowsBefore,
+    20_000
+  );
+  await poll(
+    async () => [savedFiles(), partials()],
+    ([f, p]) => f.length === filesBefore.length && p.length === 0,
+    20_000
+  );
+  assert.deepEqual(savedFiles(), filesBefore);
+  await poll(browserDownloads, (d) => Array.isArray(d) && d.length === 0);
+  await sleep(500);
+  assert.deepEqual(ffFiles(), [], "Firefox must not keep a stray file");
+});
+
+test("the confirm popup's Start download keeps the download and the file arrives intact", async () => {
+  const filesBefore = savedFiles();
+  const rowsBefore = allRows().length;
+  const popup = await openConfirmPopup();
+  await driver.findElement(By.id("start")).click();
+  await poll(
+    async () => (await driver.getAllWindowHandles()).includes(popup),
+    (open) => !open,
+    15_000
+  ).catch(() => {});
+  await driver.switchTo().window(webTab);
+  const fresh = await poll(
+    async () => savedFiles().filter((f) => !filesBefore.includes(f)),
+    (f) => f.length === 1,
+    60_000
+  );
+  await poll(
+    async () => statSync(join(daemonInfo.saveDir, fresh[0])).size,
+    (n) => n === payload.length,
+    60_000
+  );
+  assert.equal(sha(readFileSync(join(daemonInfo.saveDir, fresh[0]))), sha(payload));
+  assert.equal(allRows().length, rowsBefore + 1);
+  await sleep(500);
+  assert.deepEqual(ffFiles(), [], "Firefox must not keep its own copy");
+  await setConfirmMode("off");
 });
 
 test("an unpaired extension leaves the download to Firefox", async () => {
@@ -476,6 +581,7 @@ test("video detection: the toggle asks for permission, the popup lists the video
 
   // Turn it on through the real settings toggle (which calls permissions.request).
   await gotoOptions();
+  await driver.wait(until.elementLocated(By.id("toggle-detect")), 10_000);
   await driver.findElement(By.id("toggle-detect")).click();
   await poll(
     async () =>
@@ -520,6 +626,7 @@ test("video detection: the toggle asks for permission, the popup lists the video
 
   // Turning it off again unregisters the script and gives the permission back.
   await gotoOptions();
+  await driver.wait(until.elementLocated(By.id("toggle-detect")), 10_000);
   await driver.findElement(By.id("toggle-detect")).click();
   await poll(
     async () =>
