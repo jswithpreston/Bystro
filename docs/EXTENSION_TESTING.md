@@ -9,6 +9,11 @@ local fixture server. These steps cover what only a real desktop can: real sites
 2. `npm run build:extension`.
 3. Firefox -> address bar `about:debugging#/runtime/this-firefox` -> *Load Temporary Add-on...* ->
    choose `extension/dist/firefox/manifest.json`. (Firefox 140 or newer. It disappears on restart.)
+
+   **Browser installed as a Flatpak or Snap (Zen, Firefox from Flathub, and so on):** the file
+   chooser then hands the browser only the one `manifest.json` file, so the icons, the popup and
+   the settings page are missing (no logo, empty popup, no way to pair). Load a zip instead:
+   `cd extension/dist/firefox && zip -r ~/bystro-firefox.zip .`, then choose that zip.
 4. Pin the Bystro icon to the toolbar (puzzle icon -> pin).
 
 **Expected:** a Bystro icon appears. A grey `off` badge means Bystro is not running; `!` means not paired.
