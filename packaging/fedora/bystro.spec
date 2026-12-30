@@ -76,5 +76,5 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/icons/hicolor/512x512/apps/%{app_id}.png
 
 %changelog
-* Tue Dec 29 2026 Preston Munu <dev@prestron.org> - 2.0.0-1
+* Tue Dec 29 2026 jswithpreston <prestron@proton.me> - 2.0.0-1
 - Initial spec

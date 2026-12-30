@@ -33,7 +33,7 @@ const appBinary =
 const driverPort = Number(process.env.TAURI_DRIVER_PORT ?? 4444);
 const nativePort = Number(process.env.NATIVE_DRIVER_PORT ?? 4445);
 const RPC = "http://127.0.0.1:18442/";
-const APP_ID = "org.prestron.bystro"; // identifier in tauri.conf.json
+const APP_ID = "io.github.jswithpreston.Bystro"; // identifier in tauri.conf.json
 
 let tmp, home, saveDir, tokenFile, fileServer, driverProc, wd;
 const uiPayload = randomBytes(2 * 1024 * 1024 + 77);

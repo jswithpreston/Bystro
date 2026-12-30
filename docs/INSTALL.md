@@ -86,5 +86,5 @@ if it fails to start (on Fedora `sudo dnf install webkit2gtk4.1`).
 - Fedora: `sudo dnf remove bystro`. Debian/Ubuntu: `sudo apt remove bystro`.
 - Flatpak: `flatpak uninstall --delete-data io.github.jswithpreston.Bystro`.
 - AppImage: delete the file.
-- Your data (download history, pairing key) stays in `~/.local/share/org.prestron.bystro/`
+- Your data (download history, pairing key) stays in `~/.local/share/io.github.jswithpreston.Bystro/`
   (Flatpak: `~/.var/app/io.github.jswithpreston.Bystro/`). Delete it for a clean slate.

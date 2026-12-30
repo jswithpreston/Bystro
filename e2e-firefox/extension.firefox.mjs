@@ -46,7 +46,7 @@ import { download as downloadGeckodriver } from "geckodriver";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const extPath = join(root, "extension", "dist", "firefox");
-const ADDON_ID = "bystro@prestron.org";
+const ADDON_ID = "bystro@jswithpreston.github.io";
 const EXT_UUID = "7f3b6a52-2c1e-4b8e-9a53-0d1e5f6a7b89";
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

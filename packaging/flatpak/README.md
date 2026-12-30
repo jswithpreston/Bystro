@@ -32,14 +32,16 @@ python3 -m venv /tmp/fbt && /tmp/fbt/bin/pip install aiohttp tomlkit \
   "git+https://github.com/flatpak/flatpak-builder-tools@9d86d336a39b9af38b86f114b6ce5820fe260f91#subdirectory=node"
 curl -LO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
 /tmp/fbt/bin/python flatpak-cargo-generator.py src-tauri/Cargo.lock -o packaging/flatpak/cargo-sources.json
-/tmp/fbt/bin/flatpak-node-generator npm package-lock.json -o packaging/flatpak/node-sources.json
+/tmp/fbt/bin/flatpak-node-generator --no-playwright-browsers npm package-lock.json -o packaging/flatpak/node-sources.json
 ```
 
 Both files were generated this way on 2026-12-29 and are consistent with the lockfiles at that
 time. The manifest was built locally with flatpak-builder 1.4.12 (using a temporary copy that
 replaces the git source with `type: dir`) and the app started; the git source itself, screenshots
-and a real download in the sandbox were not tested. Add `--no-playwright-browsers` to the node
-generator command to avoid downloading Playwright browsers the build never uses.
+and a real download in the sandbox were not tested. Always pass `--no-playwright-browsers` to the node
+generator: without it the file lists about 500 MB of Playwright test browsers the build never uses,
+and a slow connection then fails the build with "Operation too slow". The committed
+`node-sources.json` has those ten entries removed.
 
 ## Pin the source
 

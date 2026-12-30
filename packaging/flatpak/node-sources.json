@@ -1,41 +1,6 @@
 [
     {
         "type": "archive",
-        "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip",
-        "strip-components": 0,
-        "sha256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430",
-        "dest": "flatpak-node/cache/ms-playwright/chromium-headless-shell-1260"
-    },
-    {
-        "type": "archive",
-        "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-linux64.zip",
-        "strip-components": 0,
-        "sha256": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859",
-        "dest": "flatpak-node/cache/ms-playwright/chromium-1260"
-    },
-    {
-        "type": "archive",
-        "url": "https://cdn.playwright.dev/builds/ffmpeg/1013/ffmpeg-linux.zip",
-        "strip-components": 0,
-        "sha256": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679",
-        "dest": "flatpak-node/cache/ms-playwright/ffmpeg-1013"
-    },
-    {
-        "type": "archive",
-        "url": "https://cdn.playwright.dev/builds/firefox/1589/firefox-ubuntu-22.04.zip",
-        "strip-components": 0,
-        "sha256": "fd5910fd9118e0f13345ab0e8a068086d1e3855dac45b19d10d29d6d221e4959",
-        "dest": "flatpak-node/cache/ms-playwright/firefox-1589"
-    },
-    {
-        "type": "archive",
-        "url": "https://cdn.playwright.dev/builds/webkit/2413/webkit-ubuntu-24.04.zip",
-        "strip-components": 0,
-        "sha256": "16c5b6a01d0208bb79e554f0d18d43099c98530ad0598f3b594e71e759c801ea",
-        "dest": "flatpak-node/cache/ms-playwright/webkit-2413"
-    },
-    {
-        "type": "archive",
         "url": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.25.12.tgz",
         "strip-components": 1,
         "sha512": "94f0c6c82d493c3a2ef2419ccb06346082f35a58619d18dda1fdd495ca2a6264bd125f35f0b2df2497373d75e0647ac70802acfd9d92799b4326be4cae4c6d3b",
@@ -5976,36 +5941,6 @@
         "contents": "fff755b762a4993d5f789e8cf1a7d06b3de7e703\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/ret/-/ret-0.5.1.tgz\", \"integrity\": \"sha512-Z/nyvABwcRnRD2mMP7Kz6G1dFZZqX1mNErOnxF42OCQKE07b9k9hK9SQxHL3LFEZUdzQaLM4dId1E/E6Vm4WhA==\", \"time\": 0, \"size\": 17038, \"metadata\": {\"url\": \"https://registry.npmjs.org/ret/-/ret-0.5.1.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "d47d39b66ed891123c3aa3cde77d5e5e5cfbcd99da06164b991906bb086a",
         "dest": "flatpak-node/npm-cache/_cacache/index-v5/81/7d"
-    },
-    {
-        "type": "inline",
-        "contents": "flatpak-node-cache",
-        "dest-filename": "INSTALLATION_COMPLETE",
-        "dest": "flatpak-node/cache/ms-playwright/chromium-1260"
-    },
-    {
-        "type": "inline",
-        "contents": "flatpak-node-cache",
-        "dest-filename": "INSTALLATION_COMPLETE",
-        "dest": "flatpak-node/cache/ms-playwright/chromium-headless-shell-1260"
-    },
-    {
-        "type": "inline",
-        "contents": "flatpak-node-cache",
-        "dest-filename": "INSTALLATION_COMPLETE",
-        "dest": "flatpak-node/cache/ms-playwright/ffmpeg-1013"
-    },
-    {
-        "type": "inline",
-        "contents": "flatpak-node-cache",
-        "dest-filename": "INSTALLATION_COMPLETE",
-        "dest": "flatpak-node/cache/ms-playwright/firefox-1589"
-    },
-    {
-        "type": "inline",
-        "contents": "flatpak-node-cache",
-        "dest-filename": "INSTALLATION_COMPLETE",
-        "dest": "flatpak-node/cache/ms-playwright/webkit-2413"
     },
     {
         "type": "script",

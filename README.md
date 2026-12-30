@@ -286,7 +286,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the checks CI runs, and PR gui
 
 ## 📄 License
 
-MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Preston Munu / Prestron Systems
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 jswithpreston (Prestron)
 
 ---
 

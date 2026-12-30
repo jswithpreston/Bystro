@@ -18,7 +18,7 @@ const FILES = [
   "options.html",
   "options.js",
 ];
-const FIREFOX_ID = "bystro@prestron.org";
+const FIREFOX_ID = "bystro@jswithpreston.github.io";
 
 export function chromiumTestManifest(base) {
   return structuredClone(base);
