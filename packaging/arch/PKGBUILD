@@ -1,4 +1,4 @@
-# Maintainer: Preston Munu <dev@prestron.org>
+# Maintainer: jswithpreston <prestron@proton.me>
 # Release PKGBUILD. Run packaging/arch/update-pkgbuild.sh <x.y.z> after tagging a release: it
 # sets pkgver and fills in the real sha256 of the tag tarball. Build with `makepkg -s`.
 pkgname=bystro

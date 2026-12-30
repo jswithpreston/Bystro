@@ -15,7 +15,7 @@ npm run test:e2e-firefox         # real headless Firefox + the real daemon
 
 The manifest needs Firefox 140 or newer (`strict_min_version`, because AMO requires
 `data_collection_permissions` and Firefox only understands it from 140). The add-on id is
-`bystro@prestron.org`. Do not change it after publishing: updates are matched by id.
+`bystro@jswithpreston.github.io`. Do not change it after publishing: updates are matched by id.
 
 The release workflow attaches `bystro-extension-firefox-<version>.zip` and an identical `.xpi`
 copy. These are **unsigned**: Firefox release builds refuse to install unsigned add-ons, so the

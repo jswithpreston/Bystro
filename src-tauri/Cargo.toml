@@ -2,7 +2,7 @@
 name = "bystro-desktop"
 version = "2.0.0"
 description = "Bystro High-Performance Linux Parallel Download Accelerator"
-authors = ["Prestron Systems <dev@prestron.org>"]
+authors = ["jswithpreston <prestron@proton.me>"]
 edition = "2021"
 default-run = "bystro-desktop"
 

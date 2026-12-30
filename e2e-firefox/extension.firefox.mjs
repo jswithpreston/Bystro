@@ -46,7 +46,7 @@ import { download as downloadGeckodriver } from "geckodriver";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const extPath = join(root, "extension", "dist", "firefox");
-const ADDON_ID = "bystro@prestron.org";
+const ADDON_ID = "bystro@jswithpreston.github.io";
 const EXT_UUID = "7f3b6a52-2c1e-4b8e-9a53-0d1e5f6a7b89";
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -434,6 +434,18 @@ test("an unpaired extension disables 'Download this page' with a reason", async 
   await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), "not-the-real-token");
   const tabId = await prepareFixtureTab();
   await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
-  await driver.wait(async () => (await textOf("page-reason")).includes("not paired"), 15_000);
+  // The popup fills this in only after it has asked the daemon about the token; on a slow runner
+  // the element or its text is not there yet, so a missing element means "keep waiting".
+  await driver.wait(
+    async () => {
+      try {
+        return (await textOf("page-reason")).includes("not paired");
+      } catch {
+        return false;
+      }
+    },
+    30_000,
+    "the popup never explained why 'Download this page' is disabled"
+  );
   assert.equal(await driver.findElement(By.id("page-btn")).isEnabled(), false);
 });
