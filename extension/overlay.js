@@ -12,10 +12,23 @@
   const MIN_H = 110;
   const HIDE_MS = 900;
   const SHOW_ON_PLAY_MS = 4000;
-  // A bold arrow pointing down onto a line: "download".
-  const ARROW =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" ' +
-    'stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>';
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  // A bold arrow pointing down onto a line: "download". Built with DOM calls, not markup.
+  function arrowIcon() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.6");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    for (const d of ["M12 4v11", "M7 11l5 5 5-5", "M5 20h14"]) {
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
 
   let host = null;
   let button = null;
@@ -48,7 +61,7 @@
     button.type = "button";
     button.title = "Download with Bystro";
     button.setAttribute("aria-label", "Download with Bystro");
-    button.innerHTML = ARROW; // a constant of this file, never page data
+    button.appendChild(arrowIcon());
     label = document.createElement("span");
     label.setAttribute("role", "status");
     button.addEventListener("mouseenter", () => {
