@@ -62,7 +62,7 @@ async function refreshStatus() {
 // ---- sending to Bystro -----------------------------------------------------------------
 
 // Throws an Error whose `.state` is the failing RPC state.
-async function sendToBystro({ url, filename, referrer }) {
+async function sendToBystro({ url, filename, referrer, confirm }) {
   const settings = await getSettings();
   const params = L.buildCatchParams({
     url,
@@ -70,6 +70,7 @@ async function sendToBystro({ url, filename, referrer }) {
     referrer,
     cookies: settings.sendCookies && L.isInterceptableUrl(url) ? await getCookiesForUrl(url) : "",
     userAgent: navigator.userAgent,
+    confirm: confirm === true,
   });
   const r = await L.rpc("catch_download", params, await getToken());
   if (r.state !== "ok") {
@@ -107,6 +108,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
       url: item.finalUrl || item.url,
       filename: L.fileNameFromPath(item.filename),
       referrer: item.referrer,
+      confirm: settings.askBeforeDownload,
     });
   } catch (err) {
     console.warn("Bystro could not take the download:", err.message);
@@ -136,10 +138,13 @@ chrome.downloads.onCreated.addListener(async (item) => {
   } catch (e) {
     /* ignore */
   }
-  showNotification(
-    "Bystro download started",
-    `${L.fileNameFromPath(item.filename) || "File"} sent to Bystro`
-  );
+  // With confirmation on, the Bystro window is the feedback.
+  if (!settings.askBeforeDownload) {
+    showNotification(
+      "Bystro download started",
+      `${L.fileNameFromPath(item.filename) || "File"} sent to Bystro`
+    );
+  }
 });
 
 // ---- media detection (opt-in) ----------------------------------------------------------

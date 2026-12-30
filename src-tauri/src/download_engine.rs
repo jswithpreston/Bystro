@@ -181,6 +181,18 @@ fn header_string(res: &reqwest::Response, name: reqwest::header::HeaderName) -> 
 /// When the server refuses our direct check with an HTTP error (TikTok answers 403 to anything
 /// that is not a browser), return a stand-in "web page" probe so the link goes to the yt-dlp
 /// resolver instead of failing outright. `None` for other errors (network down, timeout...).
+/// Append a plain-language hint when an error means "no route to the server" (ENETUNREACH),
+/// typically DNS returning only IPv6 addresses on a machine without IPv6. Other errors are
+/// returned untouched.
+pub fn with_network_hint(msg: &str) -> String {
+    let unreachable = msg.contains("Network is unreachable") || msg.contains("os error 101");
+    if unreachable && !msg.contains("Hint: this computer could not reach") {
+        format!("{msg} Hint: this computer could not reach the server. Your DNS may be returning only IPv6 addresses for this site while you have no IPv6 connection. Try setting your DNS to 1.1.1.1 or 8.8.8.8, or check your connection.")
+    } else {
+        msg.to_string()
+    }
+}
+
 pub fn refusal_as_page(err: &anyhow::Error, url: &str) -> Option<Probe> {
     let text = format!("{err:#}");
     text.contains("server returned HTTP ").then(|| Probe {
@@ -834,6 +846,23 @@ impl DownloadTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_hint_added_only_for_unreachable_errors() {
+        let raw = "failed to probe server: error sending request for url (https://x/): client error (Connect): tcp connect error: Network is unreachable (os error 101)";
+        let hinted = with_network_hint(raw);
+        assert!(hinted.starts_with(raw));
+        assert!(hinted.contains("Hint:") && hinted.contains("IPv6"));
+        assert_eq!(with_network_hint(&hinted), hinted, "not added twice");
+        let ytdlp = "yt-dlp failed: ERROR: [Errno 101] Network is unreachable";
+        assert!(with_network_hint(ytdlp).contains("Hint:"));
+        for other in [
+            "server returned HTTP 404",
+            "connection refused (os error 111)",
+        ] {
+            assert_eq!(with_network_hint(other), other);
+        }
+    }
 
     fn p(size: Option<u64>, ranges: bool, etag: Option<&str>) -> Probe {
         Probe {

@@ -387,7 +387,6 @@ mod tests {
             final_path: None,
             accept_ranges: true,
             kind: "http".into(),
-            awaiting_confirm: false,
         }
     }
 

@@ -7,6 +7,8 @@ import { Toolbar } from "./components/Toolbar";
 import { DownloadList } from "./components/DownloadList";
 import { DownloadDetails } from "./components/DownloadDetails";
 import { AddDownloadModal } from "./components/AddDownloadModal";
+import { ConfirmDownloadModal } from "./components/ConfirmDownloadModal";
+import * as api from "./api";
 import { AIOrganizer } from "./components/AIOrganizer";
 import { BrowserIntegration } from "./components/BrowserIntegration";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -43,6 +45,27 @@ export default function App() {
     onNewDownload: openAddModal,
     newDownloadEnabled: !showAddModal,
   });
+
+  // Browser-intercepted downloads wait for the user's answer. Ids already answered stay in a
+  // set so the dialog cannot reappear while the next progress event is still in flight.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const pendingConfirm = showAddModal
+    ? undefined
+    : state.downloads.find((d) => d.awaitingConfirm && !answered.has(d.id));
+  const answerConfirm = (id: string, action: (id: string) => Promise<void>) => {
+    setAnswered((prev) => new Set(prev).add(id));
+    action(id)
+      .catch((err) => {
+        // let the dialog come back so the user can retry
+        setAnswered((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        dl.reportError(err);
+      })
+      .finally(() => dl.refresh());
+  };
 
   const query = searchQuery.toLowerCase();
   const filteredDownloads = state.downloads.filter((item) => {
@@ -151,6 +174,16 @@ export default function App() {
             dl.refresh();
           }}
           onError={dl.reportError}
+        />
+      )}
+
+      {pendingConfirm && (
+        <ConfirmDownloadModal
+          key={pendingConfirm.id}
+          item={pendingConfirm}
+          saveFolder={state.settings.saveDirectory}
+          onStart={() => answerConfirm(pendingConfirm.id, api.confirmDownload)}
+          onCancel={() => answerConfirm(pendingConfirm.id, api.discardDownload)}
         />
       )}
     </div>

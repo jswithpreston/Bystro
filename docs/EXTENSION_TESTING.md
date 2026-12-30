@@ -80,3 +80,9 @@ https://github.com/jswithpreston/Bystro/issues.
 4. On YouTube or TikTok the button sends the page address (yt-dlp does the work).
 5. Switch the setting off: the button disappears and the all-sites permission is given back.
 
+
+## Ask before keeping a download
+
+1. In Zen/Firefox, with Bystro running and the extension paired, download any file (settings: *Ask before keeping a download* on).
+2. **Expected:** Bystro's window pops up with a dialog while the file is already downloading. **Cancel** deletes the file and everything downloaded; **Start** keeps it. No extension notification appears.
+3. Switch the setting off: downloads start in Bystro without a dialog and the "Bystro download started" notification shows.

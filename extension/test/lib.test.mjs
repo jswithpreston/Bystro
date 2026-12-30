@@ -168,3 +168,33 @@ test("rpc maps daemon responses to states and sends the bearer token", async () 
   );
   assert.deepEqual([rpcErr.state, rpcErr.message], ["error", "bad url"]);
 });
+
+test("askBeforeDownload defaults to true; minFileSize defaults to 0", () => {
+  assert.equal(L.DEFAULT_SETTINGS.askBeforeDownload, true);
+  assert.equal(L.DEFAULT_SETTINGS.minFileSize, 0);
+  assert.equal(L.normalizeSettings({}).askBeforeDownload, true);
+  assert.equal(L.normalizeSettings({}).minFileSize, 0);
+  assert.equal(L.normalizeSettings({ askBeforeDownload: false }).askBeforeDownload, false);
+  assert.equal(L.normalizeSettings({ askBeforeDownload: "x" }).askBeforeDownload, true);
+  assert.equal(L.normalizeSettings({ minFileSize: 1048576 }).minFileSize, 1048576);
+});
+
+test("sanitizeSettingsUpdate accepts askBeforeDownload only as a boolean", () => {
+  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: false }), {
+    askBeforeDownload: false,
+  });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: "no" }), {});
+});
+
+test("buildCatchParams includes confirm only when true", () => {
+  assert.equal(L.buildCatchParams({ url: "https://a.com/f", confirm: true }).confirm, true);
+  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f" }), false);
+  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f", confirm: false }), false);
+  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f", confirm: "yes" }), false);
+});
+
+test("interceptDecision with the default settings takes a tiny file", () => {
+  const s = L.normalizeSettings({});
+  const item = { url: "https://a.com/f.zip", state: "in_progress", totalBytes: 10 };
+  assert.ok(L.interceptDecision(item, s).intercept);
+});

@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DBState, DownloadItem } from "./types";
 
@@ -20,6 +20,8 @@ vi.mock("./api", async (orig) => {
     openDownload: vi.fn(),
     revealDownload: vi.fn(),
     retryDownload: vi.fn(),
+    confirmDownload: vi.fn(),
+    discardDownload: vi.fn(),
     getLogs: vi.fn(async () => []),
     getRpcToken: vi.fn(async () => "tok"),
     getDaemonStatus: vi.fn(async () => ({
@@ -49,6 +51,7 @@ const item = (over: Partial<DownloadItem> = {}): DownloadItem => ({
   segments: [],
   createdAt: "2026-01-01T00:00:00Z",
   completedAt: null,
+  awaitingConfirm: false,
   ...over,
 });
 
@@ -285,5 +288,65 @@ describe("download actions, queued and failed states (4.6)", () => {
     act(() => push([item({ downloaded: 600 })]));
     act(() => push([item({ downloaded: 700 })]));
     expect(api.getLogs).toHaveBeenCalledTimes(1); // throttled
+  });
+});
+
+describe("confirm-before-keep dialog", () => {
+  const pending = (over: Partial<DownloadItem> = {}) =>
+    item({ id: "c1", name: "setup.iso", size: 2048, awaitingConfirm: true, ...over });
+
+  it("shows live name and size for an awaiting download", async () => {
+    let push: (d: DownloadItem[]) => void = () => {};
+    vi.mocked(api.onProgress).mockImplementation(async (cb) => {
+      push = cb;
+      return () => {};
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: /add new download/i });
+    act(() => push([pending({ name: "Resolving name...", size: 0 })]));
+    const dlg = await screen.findByRole("dialog", { name: /new download from your browser/i });
+    expect(dlg).toHaveTextContent("Resolving name...");
+    expect(dlg).toHaveTextContent("Size unknown");
+    act(() => push([pending()]));
+    expect(dlg).toHaveTextContent("setup.iso");
+    expect(dlg).toHaveTextContent("2 KB");
+  });
+
+  it("Start confirms by id and closes", async () => {
+    vi.mocked(api.confirmDownload).mockResolvedValue(undefined);
+    vi.mocked(api.getState).mockResolvedValue({ ...baseState, downloads: [pending()] });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Start download" }));
+    expect(api.confirmDownload).toHaveBeenCalledWith("c1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("Cancel discards by id", async () => {
+    vi.mocked(api.discardDownload).mockResolvedValue(undefined);
+    vi.mocked(api.getState).mockResolvedValue({ ...baseState, downloads: [pending()] });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(api.discardDownload).toHaveBeenCalledWith("c1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("Escape cancels", async () => {
+    vi.mocked(api.discardDownload).mockResolvedValue(undefined);
+    vi.mocked(api.getState).mockResolvedValue({ ...baseState, downloads: [pending()] });
+    render(<App />);
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(api.discardDownload).toHaveBeenCalledWith("c1"));
+  });
+
+  it("shows the error of a failed download", async () => {
+    vi.mocked(api.getState).mockResolvedValue({
+      ...baseState,
+      downloads: [pending({ status: "failed", error: "HTTP 403 forbidden" })],
+    });
+    render(<App />);
+    const dlg = await screen.findByRole("dialog");
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("HTTP 403 forbidden");
+    expect(within(dlg).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 });

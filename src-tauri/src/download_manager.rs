@@ -272,7 +272,7 @@ impl DownloadManager {
                     this.db.update_status(&id, "paused").ok();
                 }
                 Err(e) => {
-                    let msg = format!("{e:#}");
+                    let msg = crate::download_engine::with_network_hint(&format!("{e:#}"));
                     tracing::error!("Download [{id}] failed: {msg}");
                     this.db.set_failed(&id, &msg).ok();
                     this.db.log(&format!("Download [{id}] failed: {msg}")).ok();

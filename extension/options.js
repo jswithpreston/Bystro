@@ -2,6 +2,7 @@
 const L = BystroLib;
 
 const toggleAutoEl = document.getElementById("toggle-auto");
+const toggleAskEl = document.getElementById("toggle-ask");
 const toggleCookiesEl = document.getElementById("toggle-cookies");
 const toggleDetectEl = document.getElementById("toggle-detect");
 const minSizeEl = document.getElementById("min-size");
@@ -35,6 +36,8 @@ async function loadSettings() {
 function updateUI() {
   toggleAutoEl.classList.toggle("active", currentSettings.autoIntercept);
   toggleAutoEl.setAttribute("aria-pressed", String(currentSettings.autoIntercept));
+  toggleAskEl.classList.toggle("active", currentSettings.askBeforeDownload);
+  toggleAskEl.setAttribute("aria-pressed", String(currentSettings.askBeforeDownload));
   toggleCookiesEl.classList.toggle("active", currentSettings.sendCookies);
   toggleCookiesEl.setAttribute("aria-pressed", String(currentSettings.sendCookies));
   toggleDetectEl.classList.toggle("active", currentSettings.detectMedia);
@@ -138,6 +141,12 @@ async function showPairState() {
 
 toggleAutoEl.addEventListener("click", async () => {
   currentSettings.autoIntercept = !currentSettings.autoIntercept;
+  updateUI();
+  await saveSettings();
+});
+
+toggleAskEl.addEventListener("click", async () => {
+  currentSettings.askBeforeDownload = !currentSettings.askBeforeDownload;
   updateUI();
   await saveSettings();
 });

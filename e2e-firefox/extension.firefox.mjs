@@ -476,6 +476,7 @@ test("video detection: the toggle asks for permission, the popup lists the video
 
   // Turn it on through the real settings toggle (which calls permissions.request).
   await gotoOptions();
+  await driver.wait(until.elementLocated(By.id("toggle-detect")), 10_000);
   await driver.findElement(By.id("toggle-detect")).click();
   await poll(
     async () =>
@@ -520,6 +521,7 @@ test("video detection: the toggle asks for permission, the popup lists the video
 
   // Turning it off again unregisters the script and gives the permission back.
   await gotoOptions();
+  await driver.wait(until.elementLocated(By.id("toggle-detect")), 10_000);
   await driver.findElement(By.id("toggle-detect")).click();
   await poll(
     async () =>

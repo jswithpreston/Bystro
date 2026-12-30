@@ -58,7 +58,11 @@ pub async fn run_emitter(
             .collect();
         let mut print = fingerprint(&rows);
         // A change in who is waiting for the dialog must reach the UI even if nothing else moved.
-        print.extend(awaiting.iter().map(|id| (id.clone(), "awaiting".into(), 0, String::new())));
+        print.extend(
+            awaiting
+                .iter()
+                .map(|id| (id.clone(), "awaiting".into(), 0, String::new())),
+        );
         if !active && last_sent.as_ref() == Some(&print) {
             continue;
         }

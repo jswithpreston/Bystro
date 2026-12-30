@@ -197,9 +197,15 @@ fn confirmation_requests_are_tracked_announced_once_and_cleared() {
     m.request_confirmation("a");
     m.request_confirmation("a"); // a repeat is not a second request
     assert!(m.is_awaiting_confirmation("a"));
-    assert!(m.take_fresh_confirmations(), "the window is raised for a new request");
+    assert!(
+        m.take_fresh_confirmations(),
+        "the window is raised for a new request"
+    );
     assert!(!m.take_fresh_confirmations(), "...but only once");
-    assert!(m.is_awaiting_confirmation("a"), "still waiting for the answer");
+    assert!(
+        m.is_awaiting_confirmation("a"),
+        "still waiting for the answer"
+    );
 
     m.confirm("a");
     assert!(!m.is_awaiting_confirmation("a"));
@@ -220,7 +226,10 @@ async fn cancel_while_downloading_removes_the_row_and_the_partial_file() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(part.exists(), "it is already downloading before anyone clicks Start");
+    assert!(
+        part.exists(),
+        "it is already downloading before anyone clicks Start"
+    );
 
     m.discard("a").await.unwrap();
     assert!(!m.is_awaiting_confirmation("a"));
@@ -270,7 +279,10 @@ async fn cancel_after_the_download_already_finished_deletes_the_finished_file_to
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let row = env.db.get_download("a").unwrap().unwrap();
-    assert_eq!(row.status, "completed", "a small file finishes before the user answers");
+    assert_eq!(
+        row.status, "completed",
+        "a small file finishes before the user answers"
+    );
     let file = PathBuf::from(row.final_path.unwrap());
     assert!(file.exists());
 

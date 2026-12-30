@@ -388,3 +388,19 @@ async fn magnet_and_ftp_links_are_accepted_and_stored_with_their_kind() {
         assert_eq!(v["error"]["code"], -32602, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn catch_download_echoes_the_confirm_flag() {
+    let url = file_server(vec![7u8; 4096]).await;
+    let d = Daemon::start().await;
+
+    let v = d
+        .rpc("catch_download", json!({"url": url, "confirm": true}))
+        .await;
+    assert_eq!(v["result"]["status"], "started", "{v}");
+    assert_eq!(v["result"]["confirm"], true, "{v}");
+
+    let v = d.rpc("catch_download", json!({"url": url})).await;
+    assert_eq!(v["result"]["status"], "started", "{v}");
+    assert_eq!(v["result"]["confirm"], false, "{v}");
+}

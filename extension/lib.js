@@ -12,7 +12,8 @@
   const DEFAULT_SETTINGS = Object.freeze({
     disabledDomains: [],
     autoIntercept: true,
-    minFileSize: 1024 * 1024, // 1 MB; 0 means "intercept everything"
+    minFileSize: 0, // 0 = intercept every file
+    askBeforeDownload: true, // Bystro window lets the user Start (keep) or Cancel (delete)
     sendCookies: false, // opt-in: needs the optional all-sites permission
     detectMedia: false, // opt-in: list videos seen on a page and show a Download button on them
   });
@@ -32,6 +33,7 @@
       autoIntercept: s.autoIntercept !== false,
       // `??`-style: a stored 0 is a real choice ("all files"), not "unset".
       minFileSize: Number.isFinite(min) && min >= 0 ? min : DEFAULT_SETTINGS.minFileSize,
+      askBeforeDownload: s.askBeforeDownload !== false,
       sendCookies: s.sendCookies === true,
       detectMedia: s.detectMedia === true,
     };
@@ -47,6 +49,8 @@
       ).slice(0, MAX_DISABLED_DOMAINS);
     }
     if (typeof update.autoIntercept === "boolean") out.autoIntercept = update.autoIntercept;
+    if (typeof update.askBeforeDownload === "boolean")
+      out.askBeforeDownload = update.askBeforeDownload;
     if (typeof update.sendCookies === "boolean") out.sendCookies = update.sendCookies;
     if (typeof update.detectMedia === "boolean") out.detectMedia = update.detectMedia;
     const min = Number(update.minFileSize);
@@ -116,6 +120,7 @@
     if (o.referrer) p.referrer = o.referrer;
     if (o.cookies) p.cookies = o.cookies;
     if (o.userAgent) p.user_agent = o.userAgent;
+    if (o.confirm === true) p.confirm = true;
     return p;
   }
 

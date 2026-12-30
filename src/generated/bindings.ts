@@ -3,7 +3,12 @@
 
 export type SegmentDto = { id: number, start: number, end: number, downloaded: number, speed: number, status: "idle" | "connecting" | "streaming" | "retrying" | "completed", };
 
-export type DownloadDto = { id: string, name: string, url: string, size: number, downloaded: number, status: "idle" | "downloading" | "paused" | "completed" | "failed", speed: number, eta: number, category: "videos" | "documents" | "applications" | "archives" | "other", priority: "high" | "medium" | "low", connectionsCount: number, segments: Array<SegmentDto>, createdAt: string, completedAt: string | null, error: string | null, finalPath: string | null, kind: "http" | "ftp" | "magnet" | "torrent" | "external", awaitingConfirm: boolean, };
+export type DownloadDto = { id: string, name: string, url: string, size: number, downloaded: number, status: "idle" | "downloading" | "paused" | "completed" | "failed", speed: number, eta: number, category: "videos" | "documents" | "applications" | "archives" | "other", priority: "high" | "medium" | "low", connectionsCount: number, segments: Array<SegmentDto>, createdAt: string, completedAt: string | null, error: string | null, finalPath: string | null, kind: "http" | "ftp" | "magnet" | "torrent" | "external", 
+/**
+ * The browser extension handed this download over and the user has not yet pressed Start
+ * or Cancel in the confirmation dialog. It is already downloading.
+ */
+awaitingConfirm: boolean, };
 
 export type AppSettings = { maxConnections: number, 
 /**
