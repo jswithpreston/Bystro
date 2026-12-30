@@ -81,8 +81,10 @@ https://github.com/jswithpreston/Bystro/issues.
 5. Switch the setting off: the button disappears and the all-sites permission is given back.
 
 
-## Ask before keeping a download
+## Confirm popup when Bystro takes over a download
 
-1. In Zen/Firefox, with Bystro running and the extension paired, download any file (settings: *Ask before keeping a download* on).
-2. **Expected:** Bystro's window pops up with a dialog while the file is already downloading. **Cancel** deletes the file and everything downloaded; **Start** keeps it. No extension notification appears.
-3. Switch the setting off: downloads start in Bystro without a dialog and the "Bystro download started" notification shows.
+1. In Zen/Firefox, with Bystro running and the extension paired, click a download link (setting *When Bystro takes over a download*: **Ask in a browser popup**, the default).
+2. **Expected:** a small Bystro window appears in front of the browser showing the file name, host, size, a live progress bar and speed. The download is already running. No extension notification appears.
+3. **Cancel** (or Escape) stops it and deletes the file and everything written; the Bystro list no longer shows it. **Start download** keeps it and closes the window. Closing the window with the X also keeps the download.
+4. Choose **Ask in the Bystro window**: the dialog appears inside Bystro instead and no browser popup opens.
+5. Choose **Do not ask**: downloads start in Bystro without a dialog and the "Bystro download started" notification shows.

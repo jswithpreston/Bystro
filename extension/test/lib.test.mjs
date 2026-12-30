@@ -169,28 +169,46 @@ test("rpc maps daemon responses to states and sends the bearer token", async () 
   assert.deepEqual([rpcErr.state, rpcErr.message], ["error", "bad url"]);
 });
 
-test("askBeforeDownload defaults to true; minFileSize defaults to 0", () => {
-  assert.equal(L.DEFAULT_SETTINGS.askBeforeDownload, true);
+test("confirmMode defaults to browser; minFileSize defaults to 0", () => {
+  assert.equal(L.DEFAULT_SETTINGS.confirmMode, "browser");
   assert.equal(L.DEFAULT_SETTINGS.minFileSize, 0);
-  assert.equal(L.normalizeSettings({}).askBeforeDownload, true);
+  assert.equal(L.normalizeSettings({}).confirmMode, "browser");
   assert.equal(L.normalizeSettings({}).minFileSize, 0);
-  assert.equal(L.normalizeSettings({ askBeforeDownload: false }).askBeforeDownload, false);
-  assert.equal(L.normalizeSettings({ askBeforeDownload: "x" }).askBeforeDownload, true);
   assert.equal(L.normalizeSettings({ minFileSize: 1048576 }).minFileSize, 1048576);
 });
 
-test("sanitizeSettingsUpdate accepts askBeforeDownload only as a boolean", () => {
-  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: false }), {
-    askBeforeDownload: false,
-  });
-  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: "no" }), {});
+test("normalizeSettings keeps the three confirm modes and maps anything else to browser", () => {
+  for (const m of ["browser", "app", "off"])
+    assert.equal(L.normalizeSettings({ confirmMode: m }).confirmMode, m);
+  assert.equal(L.normalizeSettings({ confirmMode: "x" }).confirmMode, "browser");
+  assert.equal(L.normalizeSettings({ confirmMode: true }).confirmMode, "browser");
 });
 
-test("buildCatchParams includes confirm only when true", () => {
-  assert.equal(L.buildCatchParams({ url: "https://a.com/f", confirm: true }).confirm, true);
-  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f" }), false);
-  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f", confirm: false }), false);
-  assert.equal("confirm" in L.buildCatchParams({ url: "https://a.com/f", confirm: "yes" }), false);
+test("a legacy askBeforeDownload:false becomes confirmMode off; an explicit mode wins", () => {
+  assert.equal(L.normalizeSettings({ askBeforeDownload: false }).confirmMode, "off");
+  assert.equal(L.normalizeSettings({ askBeforeDownload: true }).confirmMode, "browser");
+  assert.equal(
+    L.normalizeSettings({ askBeforeDownload: false, confirmMode: "app" }).confirmMode,
+    "app"
+  );
+  assert.equal("askBeforeDownload" in L.normalizeSettings({}), false);
+});
+
+test("sanitizeSettingsUpdate accepts confirmMode only as one of the three modes", () => {
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "app" }), { confirmMode: "app" });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "off" }), { confirmMode: "off" });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: "nope" }), {});
+  assert.deepEqual(L.sanitizeSettingsUpdate({ confirmMode: true }), {});
+  assert.deepEqual(L.sanitizeSettingsUpdate({ askBeforeDownload: false }), {});
+});
+
+test("buildCatchParams sends confirm only for browser or app (true means app)", () => {
+  const u = "https://a.com/f";
+  assert.equal(L.buildCatchParams({ url: u, confirm: "browser" }).confirm, "browser");
+  assert.equal(L.buildCatchParams({ url: u, confirm: "app" }).confirm, "app");
+  assert.equal(L.buildCatchParams({ url: u, confirm: true }).confirm, "app");
+  for (const c of [undefined, false, "off", "yes", ""])
+    assert.equal("confirm" in L.buildCatchParams({ url: u, confirm: c }), false);
 });
 
 test("interceptDecision with the default settings takes a tiny file", () => {

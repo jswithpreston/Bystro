@@ -6,7 +6,7 @@
 // (4) be application/json with a small body.
 
 use crate::download_engine::RequestContext;
-use crate::download_manager::DownloadManager;
+use crate::download_manager::{ConfirmMode, DownloadManager};
 use crate::security::{sanitize_filename, validate_source, validate_url};
 use crate::sqlite_db::{Database, NewDownload};
 use bytes::Bytes;
@@ -245,6 +245,14 @@ pub fn process_body(ctx: &RpcContext, body: &[u8], origin: Option<&str>) -> Resp
     let result: Result<Value, (i32, String)> = match method {
         "ping" => Ok(json!("pong")),
         "catch_download" => catch_download(ctx, &params),
+        "download_status" => download_status(ctx, &params),
+        "confirm_download" => {
+            if let Some(id) = params.get("id").and_then(Value::as_str) {
+                ctx.manager.confirm(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "discard_download" => discard_download(ctx, &params),
         _ => Err((-32601, "Method not found".into())),
     };
 
@@ -339,11 +347,71 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
     }
     // The extension asks for the app's Start / Cancel dialog for downloads it just took from the
     // browser. The download is already running; the dialog only decides whether it stays.
-    let confirm = params.get("confirm").and_then(Value::as_bool) == Some(true);
-    if confirm {
-        ctx.manager.request_confirmation(&id);
+    // `true` / "app": the app's dialog. "browser": the extension's own popup answers.
+    let mode = match params.get("confirm") {
+        Some(Value::Bool(true)) => Some(ConfirmMode::App),
+        Some(Value::String(s)) if s == "app" => Some(ConfirmMode::App),
+        Some(Value::String(s)) if s == "browser" => Some(ConfirmMode::Browser),
+        _ => None,
+    };
+    if let Some(m) = mode {
+        ctx.manager.request_confirmation_mode(&id, m);
     }
-    Ok(json!({ "status": "started", "download_id": id, "confirm": confirm }))
+    let confirm_mode = match mode {
+        Some(ConfirmMode::App) => "app",
+        Some(ConfirmMode::Browser) => "browser",
+        None => "none",
+    };
+    Ok(json!({
+        "status": "started",
+        "download_id": id,
+        "confirm": mode.is_some(),
+        "confirm_mode": confirm_mode,
+    }))
+}
+
+fn id_param(params: &Value) -> Result<&str, (i32, String)> {
+    params
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or((-32602, "params.id is required".to_string()))
+}
+
+/// Live state of one download for the browser popup. `status` is the UI status from
+/// `dto::ui_status` ("downloading" covers queued; "idle" for unknown states). The stored URL
+/// never carries credentials.
+fn download_status(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, String)> {
+    let id = id_param(params)?;
+    let row = ctx
+        .db
+        .get_download(id)
+        .map_err(|e| (-32603, format!("failed to read download: {e}")))?
+        .ok_or((-32004, "download not found".to_string()))?;
+    Ok(json!({
+        "id": row.id,
+        "name": row.name,
+        "url": row.url,
+        "status": crate::dto::ui_status(&row.status),
+        "downloaded": row.downloaded_bytes,
+        "total_size": row.total_size,
+        "error": row.error,
+        "save_dir": ctx.manager.save_directory().to_string_lossy(),
+        "kind": row.kind,
+    }))
+}
+
+/// Cancel in the browser popup: only for downloads still waiting on an answer, so a leaked
+/// token cannot delete arbitrary downloads.
+fn discard_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, String)> {
+    let id = id_param(params)?.to_string();
+    if !ctx.manager.is_pending_confirmation(&id) {
+        return Err((-32004, "nothing to cancel for this id".to_string()));
+    }
+    let manager = ctx.manager.clone();
+    tokio::spawn(async move {
+        manager.discard(&id).await.ok();
+    });
+    Ok(json!({ "ok": true }))
 }
 
 async fn handle(

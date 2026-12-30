@@ -13,10 +13,12 @@
     disabledDomains: [],
     autoIntercept: true,
     minFileSize: 0, // 0 = intercept every file
-    askBeforeDownload: true, // Bystro window lets the user Start (keep) or Cancel (delete)
+    confirmMode: "browser", // "browser" popup | "app" (inside Bystro) | "off"
     sendCookies: false, // opt-in: needs the optional all-sites permission
     detectMedia: false, // opt-in: list videos seen on a page and show a Download button on them
   });
+
+  const CONFIRM_MODES = ["browser", "app", "off"];
 
   function isDomain(d) {
     return typeof d === "string" && d.length <= 253 && DOMAIN_RE.test(d);
@@ -33,7 +35,11 @@
       autoIntercept: s.autoIntercept !== false,
       // `??`-style: a stored 0 is a real choice ("all files"), not "unset".
       minFileSize: Number.isFinite(min) && min >= 0 ? min : DEFAULT_SETTINGS.minFileSize,
-      askBeforeDownload: s.askBeforeDownload !== false,
+      confirmMode: CONFIRM_MODES.includes(s.confirmMode)
+        ? s.confirmMode
+        : s.confirmMode === undefined && s.askBeforeDownload === false
+          ? "off"
+          : "browser",
       sendCookies: s.sendCookies === true,
       detectMedia: s.detectMedia === true,
     };
@@ -49,8 +55,7 @@
       ).slice(0, MAX_DISABLED_DOMAINS);
     }
     if (typeof update.autoIntercept === "boolean") out.autoIntercept = update.autoIntercept;
-    if (typeof update.askBeforeDownload === "boolean")
-      out.askBeforeDownload = update.askBeforeDownload;
+    if (CONFIRM_MODES.includes(update.confirmMode)) out.confirmMode = update.confirmMode;
     if (typeof update.sendCookies === "boolean") out.sendCookies = update.sendCookies;
     if (typeof update.detectMedia === "boolean") out.detectMedia = update.detectMedia;
     const min = Number(update.minFileSize);
@@ -120,7 +125,8 @@
     if (o.referrer) p.referrer = o.referrer;
     if (o.cookies) p.cookies = o.cookies;
     if (o.userAgent) p.user_agent = o.userAgent;
-    if (o.confirm === true) p.confirm = true;
+    if (o.confirm === true || o.confirm === "app") p.confirm = "app";
+    else if (o.confirm === "browser") p.confirm = "browser";
     return p;
   }
 

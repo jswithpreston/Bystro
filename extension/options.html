@@ -232,17 +232,22 @@
         </div>
         <div class="setting">
           <div class="setting-info">
-            <span class="setting-title">Ask before keeping a download</span>
+            <span class="setting-title">When Bystro takes over a download</span>
             <span class="setting-desc"
-              >Bystro takes over the download and starts it right away; a window in Bystro lets you
-              Start (keep) or Cancel (delete what was downloaded)</span
+              >Bystro starts the download at once. In a browser popup (like IDM) or in the Bystro
+              window you can Start (keep) or Cancel (delete what was downloaded); Off just shows a
+              notification</span
             >
           </div>
-          <button
-            id="toggle-ask"
-            class="toggle"
-            aria-label="Ask before keeping a download"
-          ></button>
+          <select
+            id="confirm-mode"
+            class="input-group"
+            aria-label="When Bystro takes over a download"
+          >
+            <option value="browser">Ask in a browser popup</option>
+            <option value="app">Ask in the Bystro window</option>
+            <option value="off">Do not ask</option>
+          </select>
         </div>
         <div class="setting">
           <div class="setting-info">

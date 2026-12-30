@@ -13,7 +13,7 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ### Added (browser extension)
 
-- **IDM-style takeover with confirmation:** intercepted browser downloads start in Bystro right away and a Bystro window asks to Start (keep) or Cancel (delete everything downloaded). New setting *Ask before keeping a download* (on by default). The extension skips its own notification in this mode.
+- **IDM-style takeover with confirmation:** intercepted browser downloads start in Bystro right away and a small Bystro popup window opens in front of the browser (file name, host, size, live progress, speed) with **Start download** (keep) or **Cancel** (stop and delete everything downloaded). Closing the window keeps the download. New setting *When Bystro takes over a download*: ask in a browser popup (default), ask in the Bystro window, or do not ask (notification only).
 - **Changed:** the extension now intercepts all files by default (minimum size 0, was 1 MB); the size choices remain in settings.
 
 - **Video detection (opt-in, like Internet Download Manager):** a *Download with Bystro* button appears when you hover a video, and the toolbar popup lists the videos, audio files and streams a page loaded, one click each. Off by default; switching it on asks for the all-sites permission in the extension's settings. Only response headers are read; nothing is sent until you click.

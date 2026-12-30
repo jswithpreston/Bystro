@@ -18,6 +18,8 @@ const FILES = [
   "popup.js",
   "options.html",
   "options.js",
+  "confirm.html",
+  "confirm.js",
 ];
 const FIREFOX_ID = "bystro@jswithpreston.github.io";
 

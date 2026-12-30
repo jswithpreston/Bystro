@@ -4,7 +4,7 @@ use crate::download_engine::{DownloadTask, Outcome, RequestContext};
 use crate::dto::AppSettings;
 use crate::rate_limit::RateLimiter;
 use crate::sqlite_db::{Database, DbDownloadItem};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,8 +41,17 @@ pub struct DownloadManager {
 /// raised for.
 #[derive(Default)]
 struct Confirmations {
-    pending: HashSet<String>,
+    /// id -> who answers: the app's dialog or the browser's popup.
+    pending: HashMap<String, ConfirmMode>,
+    /// App-mode requests the window has not yet been raised for.
     fresh: Vec<String>,
+}
+
+/// Where the Start / Cancel answer comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmMode {
+    App,
+    Browser,
 }
 
 impl DownloadManager {
@@ -66,14 +75,31 @@ impl DownloadManager {
 
     /// Mark a running download as waiting for the user's Start / Cancel answer.
     pub fn request_confirmation(&self, id: &str) {
+        self.request_confirmation_mode(id, ConfirmMode::App);
+    }
+
+    /// Like `request_confirmation`, for the given answering side. Browser-mode entries never
+    /// show the app dialog nor raise the window.
+    pub fn request_confirmation_mode(&self, id: &str, mode: ConfirmMode) {
         let mut c = self.confirmations();
-        if c.pending.insert(id.to_string()) {
+        if c.pending.insert(id.to_string(), mode).is_none() && mode == ConfirmMode::App {
             c.fresh.push(id.to_string());
         }
     }
 
+    /// True only for downloads waiting on the APP's dialog.
     pub fn is_awaiting_confirmation(&self, id: &str) -> bool {
-        self.confirmations().pending.contains(id)
+        self.confirmations().pending.get(id) == Some(&ConfirmMode::App)
+    }
+
+    /// True for any download waiting on an answer (app or browser).
+    pub fn is_pending_confirmation(&self, id: &str) -> bool {
+        self.confirmations().pending.contains_key(id)
+    }
+
+    /// The effective save directory (the configured one when absolute, else the default).
+    pub fn save_directory(&self) -> PathBuf {
+        self.effective_save_dir()
     }
 
     /// The user pressed Start: the download simply carries on.
@@ -409,5 +435,26 @@ mod tests {
             effective_connections(Some(999), 999),
             crate::segment_allocator::MAX_CONNECTIONS
         );
+    }
+
+    #[test]
+    fn confirmation_modes_are_separate() {
+        let dir = std::env::temp_dir().join(format!("bystro-cm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::init(dir.join("t.db").to_str().unwrap()).unwrap();
+        let m = DownloadManager::new(db, dir.join("tmp"), dir.join("dl"));
+        m.request_confirmation_mode("a", ConfirmMode::App);
+        m.request_confirmation_mode("b", ConfirmMode::Browser);
+        assert!(m.is_awaiting_confirmation("a"));
+        assert!(!m.is_awaiting_confirmation("b"));
+        assert!(m.is_pending_confirmation("a") && m.is_pending_confirmation("b"));
+        assert!(m.take_fresh_confirmations());
+        assert!(!m.take_fresh_confirmations());
+        m.request_confirmation_mode("c", ConfirmMode::Browser);
+        assert!(!m.take_fresh_confirmations());
+        m.confirm("a");
+        m.confirm("b");
+        assert!(!m.is_pending_confirmation("a") && !m.is_pending_confirmation("b"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

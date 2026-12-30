@@ -2,7 +2,7 @@
 const L = BystroLib;
 
 const toggleAutoEl = document.getElementById("toggle-auto");
-const toggleAskEl = document.getElementById("toggle-ask");
+const confirmModeEl = document.getElementById("confirm-mode");
 const toggleCookiesEl = document.getElementById("toggle-cookies");
 const toggleDetectEl = document.getElementById("toggle-detect");
 const minSizeEl = document.getElementById("min-size");
@@ -36,8 +36,7 @@ async function loadSettings() {
 function updateUI() {
   toggleAutoEl.classList.toggle("active", currentSettings.autoIntercept);
   toggleAutoEl.setAttribute("aria-pressed", String(currentSettings.autoIntercept));
-  toggleAskEl.classList.toggle("active", currentSettings.askBeforeDownload);
-  toggleAskEl.setAttribute("aria-pressed", String(currentSettings.askBeforeDownload));
+  confirmModeEl.value = currentSettings.confirmMode;
   toggleCookiesEl.classList.toggle("active", currentSettings.sendCookies);
   toggleCookiesEl.setAttribute("aria-pressed", String(currentSettings.sendCookies));
   toggleDetectEl.classList.toggle("active", currentSettings.detectMedia);
@@ -145,8 +144,8 @@ toggleAutoEl.addEventListener("click", async () => {
   await saveSettings();
 });
 
-toggleAskEl.addEventListener("click", async () => {
-  currentSettings.askBeforeDownload = !currentSettings.askBeforeDownload;
+confirmModeEl.addEventListener("change", async () => {
+  currentSettings.confirmMode = confirmModeEl.value;
   updateUI();
   await saveSettings();
 });
