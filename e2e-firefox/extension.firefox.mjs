@@ -505,6 +505,7 @@ test("video detection: the toggle asks for permission, the popup lists the video
     20_000,
     "the popup never listed the video the page loaded"
   );
+  await driver.findElement(By.id("media-summary")).click(); // the list is collapsed by default
   const row = await driver.findElement(By.css("#media-list li"));
   assert.equal(await row.findElement(By.css(".name")).getText(), "movie.mp4");
   assert.match(await row.findElement(By.css(".badge")).getText(), /1\.2 MB/);

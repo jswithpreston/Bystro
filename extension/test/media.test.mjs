@@ -173,13 +173,23 @@ test("hovering a big video shows the button, and clicking it asks the worker to 
     new window.MouseEvent("pointermove", { clientX: 100, clientY: 100, bubbles: true })
   );
   assert.ok(hook.button, "the button was created on hover");
-  assert.equal(hook.button.style.display, "block");
+  assert.equal(hook.button.style.display, "flex");
   hook.button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
     { type: "videoDownload", mediaUrl: "blob:https://site.example/abc" },
   ]);
-  assert.match(hook.button.textContent, /Sent to Bystro/);
+  assert.match(hook.label.textContent, /Sent to Bystro/);
+});
+
+test("a video that starts playing shows the round button by itself", async () => {
+  const hook = {};
+  const { window, video } = overlayPage({ hook });
+  await tick();
+  video.dispatchEvent(new window.Event("play", { bubbles: false }));
+  assert.ok(hook.button, "button created on play");
+  assert.equal(hook.button.style.display, "flex");
+  assert.equal(hook.button.getAttribute("aria-label"), "Download with Bystro");
 });
 
 test("the pointer outside every video shows nothing", async () => {

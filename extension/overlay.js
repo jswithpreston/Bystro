@@ -11,9 +11,15 @@
   const MIN_W = 200;
   const MIN_H = 110;
   const HIDE_MS = 900;
+  const SHOW_ON_PLAY_MS = 4000;
+  // A bold arrow pointing down onto a line: "download".
+  const ARROW =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" ' +
+    'stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>';
 
   let host = null;
   let button = null;
+  let label = null;
   let current = null; // the <video> the button is attached to
   let overButton = false;
   let hideTimer = 0;
@@ -31,12 +37,20 @@
     const style = document.createElement("style");
     style.textContent =
       "button{all:initial;position:fixed;display:none;box-sizing:border-box;cursor:pointer;" +
-      "font:600 12px/1 system-ui,sans-serif;color:#04251d;background:#00d4aa;padding:7px 11px;" +
-      "border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.45);white-space:nowrap}" +
-      "button:hover{background:#27e8c4}button[disabled]{opacity:.75;cursor:default}";
+      "width:44px;height:44px;border-radius:50%;background:#00d4aa;color:#04251d;" +
+      "box-shadow:0 2px 10px rgba(0,0,0,.5);align-items:center;justify-content:center}" +
+      "button:hover{background:#27e8c4;transform:scale(1.08)}button[disabled]{opacity:.7;cursor:default}" +
+      "button svg{width:24px;height:24px;display:block}" +
+      "span{all:initial;position:fixed;display:none;font:600 12px/1 system-ui,sans-serif;" +
+      "color:#04251d;background:#00d4aa;padding:7px 10px;border-radius:6px;white-space:nowrap;" +
+      "box-shadow:0 2px 8px rgba(0,0,0,.45)}";
     button = document.createElement("button");
     button.type = "button";
-    button.textContent = "\u2B07 Download with Bystro";
+    button.title = "Download with Bystro";
+    button.setAttribute("aria-label", "Download with Bystro");
+    button.innerHTML = ARROW; // a constant of this file, never page data
+    label = document.createElement("span");
+    label.setAttribute("role", "status");
     button.addEventListener("mouseenter", () => {
       overButton = true;
       clearTimeout(hideTimer);
@@ -46,10 +60,10 @@
       scheduleHide();
     });
     button.addEventListener("click", onClick, true);
-    root.append(style, button);
+    root.append(style, button, label);
     // Unit tests only (jsdom): the shadow root is closed, so they hand the test the button here.
     // A page cannot set this: content scripts run in an isolated JavaScript world.
-    if (self.__bystroOverlayTest) self.__bystroOverlayTest.button = button;
+    if (self.__bystroOverlayTest) Object.assign(self.__bystroOverlayTest, { button, label });
     (document.fullscreenElement && !(document.fullscreenElement instanceof HTMLVideoElement)
       ? document.fullscreenElement
       : document.documentElement
@@ -69,14 +83,20 @@
   function place(video) {
     const r = video.getBoundingClientRect();
     if (!host) build();
-    button.style.display = "block";
-    const w = button.offsetWidth || 170;
-    button.style.left = Math.max(0, Math.min(r.right, innerWidth) - w - 10) + "px";
-    button.style.top = Math.max(0, r.top) + 10 + "px";
+    button.style.display = "flex";
+    const x = Math.max(0, Math.min(r.right, innerWidth) - 44 - 14);
+    const y = Math.max(0, r.top) + 14;
+    button.style.left = x + "px";
+    button.style.top = y + "px";
+    label.style.left = Math.max(0, x - 150) + "px"; // the note sits to the left of the circle
+    label.style.top = y + 11 + "px";
   }
 
   function hide() {
-    if (button && !busy) button.style.display = "none";
+    if (button && !busy) {
+      button.style.display = "none";
+      label.style.display = "none";
+    }
     current = null;
   }
 
@@ -102,12 +122,13 @@
   }
 
   function flash(text) {
-    button.textContent = text;
+    label.textContent = text;
+    label.style.display = "block";
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => {
       busy = false;
       button.disabled = false;
-      button.textContent = "\u2B07 Download with Bystro";
+      label.style.display = "none";
       if (!overButton) hide();
     }, 2600);
   }
@@ -118,7 +139,7 @@
     if (busy || !current) return;
     busy = true;
     button.disabled = true;
-    button.textContent = "Sending\u2026";
+    flash("Sending\u2026");
     const mediaUrl = current.currentSrc || current.src || "";
     try {
       const r = await chrome.runtime.sendMessage({ type: "videoDownload", mediaUrl });
@@ -134,6 +155,23 @@
     document.addEventListener("pointermove", onMove, { capture: true, passive: true });
     addEventListener("scroll", hide, { capture: true, passive: true });
     addEventListener("resize", hide, { passive: true });
+    // IDM-style: when a big video starts playing, show the button for a few seconds by itself.
+    document.addEventListener(
+      "play",
+      (e) => {
+        const v = e.target;
+        if (!(v instanceof HTMLVideoElement)) return;
+        const r = v.getBoundingClientRect();
+        if (r.width < MIN_W || r.height < MIN_H) return;
+        current = v;
+        place(v);
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+          if (!overButton) hide();
+        }, SHOW_ON_PLAY_MS);
+      },
+      true
+    );
     document.addEventListener("fullscreenchange", () => {
       if (!host) return;
       const fs = document.fullscreenElement;

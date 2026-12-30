@@ -237,6 +237,8 @@ function renderMedia(items) {
     mediaListEl.append(li);
   }
   mediaEl.hidden = items.length === 0;
+  document.getElementById("media-summary").textContent =
+    `Detected on this page (${items.length}) - click to show`;
 }
 
 async function refreshMedia() {
