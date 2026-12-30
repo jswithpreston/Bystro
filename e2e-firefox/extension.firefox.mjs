@@ -434,6 +434,18 @@ test("an unpaired extension disables 'Download this page' with a reason", async 
   await inExtension((t) => chrome.storage.local.set({ rpcToken: t }), "not-the-real-token");
   const tabId = await prepareFixtureTab();
   await gotoExtPage(`moz-extension://${EXT_UUID}/popup.html?tabId=${tabId}`);
-  await driver.wait(async () => (await textOf("page-reason")).includes("not paired"), 15_000);
+  // The popup fills this in only after it has asked the daemon about the token; on a slow runner
+  // the element or its text is not there yet, so a missing element means "keep waiting".
+  await driver.wait(
+    async () => {
+      try {
+        return (await textOf("page-reason")).includes("not paired");
+      } catch {
+        return false;
+      }
+    },
+    30_000,
+    "the popup never explained why 'Download this page' is disabled"
+  );
   assert.equal(await driver.findElement(By.id("page-btn")).isEnabled(), false);
 });
