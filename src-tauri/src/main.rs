@@ -21,6 +21,10 @@ fn main() {
         // A second launch (e.g. clicking a magnet link) hands its arguments to the running
         // instance instead of starting another one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A browser extension waking an already running app must not steal focus.
+            if bystro_desktop::torrent::is_background_wake(&argv) {
+                return;
+            }
             if let Some(state) = app.try_state::<AppState>() {
                 let (db, manager) = (state.db.clone(), state.manager.clone());
                 // starting a download spawns tasks, which needs the async runtime
@@ -83,6 +87,11 @@ fn main() {
             ));
 
             let launch_args: Vec<String> = std::env::args().collect();
+            if bystro_desktop::torrent::is_background_wake(&launch_args) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.minimize();
+                }
+            }
             {
                 let (db, manager) = (db.clone(), manager.clone());
                 tauri::async_runtime::spawn(async move {

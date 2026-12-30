@@ -52,7 +52,11 @@ async function updateDaemonStatus() {
   } catch (e) {
     /* worker not reachable: treat as unreachable */
   }
-  const [cls, text] = STATUS_TEXT[state] || STATUS_TEXT.error;
+  const [cls, base] = STATUS_TEXT[state] || STATUS_TEXT.error;
+  const text =
+    state === "unreachable" && currentSettings.autoLaunch
+      ? "Bystro is not running. It starts automatically when a download needs it."
+      : base;
   statusEl.className = "status " + cls;
   statusTextEl.textContent = text;
   daemonState = state;

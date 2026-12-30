@@ -13,6 +13,7 @@ kept as history. See [ROADMAP.md](ROADMAP.md) for what is done and what is not.
 
 ### Added (browser extension)
 
+- **Starts Bystro when needed:** if the app is not running when a download, context-menu send or video button needs it, the extension opens a `bystro://wake` link (Firefox asks once whether to open Bystro; tick always allow), waits for the app, then carries on and takes the download over. Only a local link is opened; no new data leaves the browser. New setting *Start Bystro automatically when a download needs it* (on by default). If Bystro still cannot be started the browser downloads the file itself.
 - **IDM-style takeover with confirmation:** intercepted browser downloads start in Bystro right away and a small Bystro popup window opens in front of the browser (file name, host, size, live progress, speed) with **Start download** (keep) or **Cancel** (stop and delete everything downloaded). Closing the window keeps the download. New setting *When Bystro takes over a download*: ask in a browser popup (default), ask in the Bystro window, or do not ask (notification only).
 - **Changed:** the extension now intercepts all files by default (minimum size 0, was 1 MB); the size choices remain in settings.
 

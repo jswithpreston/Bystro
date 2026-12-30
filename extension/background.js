@@ -61,6 +61,62 @@ async function refreshStatus() {
 
 // ---- sending to Bystro -----------------------------------------------------------------
 
+const LAUNCH_COOLDOWN_MS = 30000;
+const LAUNCH_KEY = "bystroLastLaunch";
+let lastLaunchMem = 0;
+let ensureInFlight = null;
+
+async function getLastLaunch() {
+  try {
+    const v = (await chrome.storage.session.get(LAUNCH_KEY))[LAUNCH_KEY];
+    if (typeof v === "number") return Math.max(v, lastLaunchMem);
+  } catch (e) {
+    /* storage.session unavailable: use memory */
+  }
+  return lastLaunchMem;
+}
+
+// Opens bystro:// in a background tab so the OS starts the registered handler, then closes it.
+async function launchBystro() {
+  if (Date.now() - (await getLastLaunch()) < LAUNCH_COOLDOWN_MS) return; // just keep polling
+  lastLaunchMem = Date.now();
+  try {
+    await chrome.storage.session.set({ [LAUNCH_KEY]: lastLaunchMem });
+  } catch (e) {
+    /* memory fallback */
+  }
+  try {
+    const tab = await chrome.tabs.create({ url: "bystro://wake", active: false });
+    setTimeout(() => {
+      try {
+        Promise.resolve(chrome.tabs.remove(tab.id)).catch(() => {});
+      } catch (e) {
+        /* tab already gone */
+      }
+    }, 3000);
+  } catch (e) {
+    /* no handler or tabs blocked: the wait below will time out */
+  }
+}
+
+// Concurrent sends share one start-and-wait.
+function ensureBystro() {
+  if (!ensureInFlight) {
+    ensureInFlight = (async () => {
+      const token = await getToken();
+      return L.ensureBystroRunning({
+        ping: () => L.rpc("ping", {}, token),
+        launch: launchBystro,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: () => Date.now(),
+      });
+    })().finally(() => {
+      ensureInFlight = null;
+    });
+  }
+  return ensureInFlight;
+}
+
 // Throws an Error whose `.state` is the failing RPC state.
 async function sendToBystro({ url, filename, referrer, confirm }) {
   const settings = await getSettings();
@@ -72,7 +128,11 @@ async function sendToBystro({ url, filename, referrer, confirm }) {
     userAgent: navigator.userAgent,
     confirm,
   });
-  const r = await L.rpc("catch_download", params, await getToken());
+  let r = await L.rpc("catch_download", params, await getToken());
+  if (r.state === "unreachable" && settings.autoLaunch) {
+    const up = await ensureBystro();
+    if (up.ok) r = await L.rpc("catch_download", params, await getToken());
+  }
   if (r.state !== "ok") {
     const err = new Error(r.message || "Bystro rejected the download");
     err.state = r.state;
@@ -118,7 +178,12 @@ chrome.downloads.onCreated.addListener(async (item) => {
     } catch (e) {
       /* ignore */
     }
-    showNotification("Bystro unavailable - using the browser", failureMessage(err));
+    showNotification(
+      "Bystro unavailable - using the browser",
+      err.state === "unreachable" && settings.autoLaunch
+        ? "Bystro could not be started, so the browser is downloading this itself."
+        : failureMessage(err)
+    );
     refreshStatus();
     return;
   }

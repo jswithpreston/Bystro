@@ -64,6 +64,15 @@ If the page has `blob:` videos the popup says how many were skipped and why.
    **Expected:** "Bystro is running but this extension is not paired"; the page button is disabled with
    that reason; browser downloads still work in Firefox.
 
+## 7. Bystro is started automatically
+
+1. Quit Bystro completely (tray icon included), then click a download link in Zen/Firefox.
+   **Expected:** Firefox asks once whether to open Bystro for `bystro://` links; tick "always allow".
+   Bystro starts minimized, and the download is taken over (confirm popup, then it runs in Bystro).
+   Repeat: no prompt, same result. A blank tab may flash and closes itself within seconds.
+2. Turn off "Start Bystro automatically" in settings, quit Bystro, click a download.
+   **Expected:** nothing is launched; the browser downloads the file itself.
+
 ## Report
 
 If a step does not match, note the step number, the site and the text shown, and open an issue at

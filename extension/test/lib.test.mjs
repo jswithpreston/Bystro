@@ -216,3 +216,58 @@ test("interceptDecision with the default settings takes a tiny file", () => {
   const item = { url: "https://a.com/f.zip", state: "in_progress", totalBytes: 10 };
   assert.ok(L.interceptDecision(item, s).intercept);
 });
+
+// ---- ensureBystroRunning -----------------------------------------------------------------
+
+function fakeEnv(states) {
+  let t = 0;
+  let pings = 0;
+  let launches = 0;
+  return {
+    stats: () => ({ pings, launches, t }),
+    deps: {
+      ping: async () => ({ state: states[Math.min(pings++, states.length - 1)] }),
+      launch: async () => {
+        launches++;
+      },
+      sleep: async (ms) => {
+        t += ms;
+      },
+      now: () => t,
+    },
+  };
+}
+
+test("ensureBystroRunning: already up does not launch", async () => {
+  const e = fakeEnv(["ok"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: false });
+  assert.equal(e.stats().launches, 0);
+});
+
+test("ensureBystroRunning: unauthorized counts as up", async () => {
+  const e = fakeEnv(["unauthorized"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: false });
+  assert.equal(e.stats().launches, 0);
+});
+
+test("ensureBystroRunning: comes up after a few polls, launching once", async () => {
+  const e = fakeEnv(["unreachable", "unreachable", "unreachable", "unreachable", "ok"]);
+  assert.deepEqual(await L.ensureBystroRunning(e.deps), { ok: true, launched: true });
+  assert.equal(e.stats().launches, 1);
+});
+
+test("ensureBystroRunning: times out when it never comes up", async () => {
+  const e = fakeEnv(["unreachable"]);
+  const r = await L.ensureBystroRunning({ ...e.deps, timeoutMs: 5000, pollMs: 500 });
+  assert.deepEqual(r, { ok: false, launched: true, reason: "timeout" });
+  assert.equal(e.stats().launches, 1);
+  assert.ok(e.stats().t >= 5000);
+});
+
+test("autoLaunch defaults to true and is sanitized", () => {
+  assert.equal(L.DEFAULT_SETTINGS.autoLaunch, true);
+  assert.equal(L.normalizeSettings({}).autoLaunch, true);
+  assert.equal(L.normalizeSettings({ autoLaunch: false }).autoLaunch, false);
+  assert.deepEqual(L.sanitizeSettingsUpdate({ autoLaunch: false }), { autoLaunch: false });
+  assert.deepEqual(L.sanitizeSettingsUpdate({ autoLaunch: "no" }), {});
+});

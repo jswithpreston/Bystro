@@ -15,7 +15,7 @@ Bystro splits HTTP/HTTPS files into parallel byte ranges, maximizing throughput 
 ## ✨ Features
 
 - **⚡ Parallel Range Downloads** — Up to 32 concurrent TCP workers with dynamic byte-range splitting
-- **🌐 Browser Integration** — The Bystro Firefox extension hands browser downloads to the local daemon (Firefox only; there is no Chrome extension)
+- **🌐 Browser Integration** — The Bystro Firefox extension hands browser downloads to the local daemon and starts Bystro itself when it is not running (Firefox only; there is no Chrome extension)
 - **💾 Crash-Resilient State** — Embedded SQLite persists progress; resume interrupted downloads instantly
 - **📊 Real-Time Telemetry** — Live segment visualizer showing speed, progress, and active connections
 - **🗂️ Auto-categorization** — Files are sorted into categories by extension and MIME type (a fixed rule set, not AI). The optional AI Organizer is advisory only and is currently disabled until in-app API-key support exists
