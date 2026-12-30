@@ -51,6 +51,9 @@ pub struct DownloadDto {
     pub final_path: Option<String>,
     #[ts(type = "\"http\" | \"ftp\" | \"magnet\" | \"torrent\" | \"external\"")]
     pub kind: String,
+    /// The browser extension handed this download over and the user has not yet pressed Start
+    /// or Cancel in the confirmation dialog. It is already downloading.
+    pub awaiting_confirm: bool,
 }
 
 /// Everything `get_state` returns to the UI.
@@ -352,6 +355,7 @@ pub fn build_dtos(
                 error: r.error,
                 final_path: r.final_path,
                 kind: r.kind,
+                awaiting_confirm: false, // set by the caller, which owns the manager
             }
         })
         .collect()
@@ -383,6 +387,7 @@ mod tests {
             final_path: None,
             accept_ranges: true,
             kind: "http".into(),
+            awaiting_confirm: false,
         }
     }
 

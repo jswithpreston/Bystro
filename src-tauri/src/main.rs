@@ -79,6 +79,7 @@ fn main() {
                 app.handle().clone(),
                 db.clone(),
                 Arc::clone(&speeds),
+                manager.clone(),
             ));
 
             let launch_args: Vec<String> = std::env::args().collect();
@@ -104,6 +105,8 @@ fn main() {
             commands::pause_download,
             commands::resume_download,
             commands::delete_download,
+            commands::confirm_download,
+            commands::discard_download,
             commands::get_state,
             commands::save_settings,
             commands::get_rpc_token,

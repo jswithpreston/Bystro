@@ -337,7 +337,13 @@ fn catch_download(ctx: &RpcContext, params: &Value) -> Result<Value, (i32, Strin
         ctx.manager.forget_context(&id);
         return Err((-32603, e));
     }
-    Ok(json!({ "status": "started", "download_id": id }))
+    // The extension asks for the app's Start / Cancel dialog for downloads it just took from the
+    // browser. The download is already running; the dialog only decides whether it stays.
+    let confirm = params.get("confirm").and_then(Value::as_bool) == Some(true);
+    if confirm {
+        ctx.manager.request_confirmation(&id);
+    }
+    Ok(json!({ "status": "started", "download_id": id, "confirm": confirm }))
 }
 
 async fn handle(

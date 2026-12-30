@@ -4,7 +4,7 @@ use crate::download_engine::{DownloadTask, Outcome, RequestContext};
 use crate::dto::AppSettings;
 use crate::rate_limit::RateLimiter;
 use crate::sqlite_db::{Database, DbDownloadItem};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,6 +32,17 @@ pub struct DownloadManager {
     contexts: Arc<Mutex<HashMap<String, RequestContext>>>,
     /// Global bandwidth limit shared by every worker of every download.
     limiter: RateLimiter,
+    /// Downloads the browser extension took over that are already running but wait for the user
+    /// to press Start or Cancel in the app's confirmation dialog. Memory only.
+    awaiting: Arc<Mutex<Confirmations>>,
+}
+
+/// The "waiting for the user" registry. `fresh` lists requests the window has not yet been
+/// raised for.
+#[derive(Default)]
+struct Confirmations {
+    pending: HashSet<String>,
+    fresh: Vec<String>,
 }
 
 impl DownloadManager {
@@ -43,9 +54,49 @@ impl DownloadManager {
             running: Arc::new(Mutex::new(HashMap::new())),
             contexts: Arc::new(Mutex::new(HashMap::new())),
             limiter: RateLimiter::unlimited(),
+            awaiting: Arc::new(Mutex::new(Confirmations::default())),
         };
         this.limiter.set_rate(this.settings().global_speed_limit);
         this
+    }
+
+    fn confirmations(&self) -> std::sync::MutexGuard<'_, Confirmations> {
+        self.awaiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Mark a running download as waiting for the user's Start / Cancel answer.
+    pub fn request_confirmation(&self, id: &str) {
+        let mut c = self.confirmations();
+        if c.pending.insert(id.to_string()) {
+            c.fresh.push(id.to_string());
+        }
+    }
+
+    pub fn is_awaiting_confirmation(&self, id: &str) -> bool {
+        self.confirmations().pending.contains(id)
+    }
+
+    /// The user pressed Start: the download simply carries on.
+    pub fn confirm(&self, id: &str) {
+        let mut c = self.confirmations();
+        c.pending.remove(id);
+        c.fresh.retain(|f| f != id);
+    }
+
+    /// True once per batch of new requests, so the window is raised once, not every tick.
+    pub fn take_fresh_confirmations(&self) -> bool {
+        !std::mem::take(&mut self.confirmations().fresh).is_empty()
+    }
+
+    /// The user pressed Cancel: stop the download and remove everything it wrote, including a
+    /// file that already finished while the dialog was open.
+    pub async fn discard(&self, id: &str) -> Result<(), String> {
+        self.confirm(id);
+        self.stop_and_wait(id).await;
+        if let Ok(path) = self.finished_file(id) {
+            std::fs::remove_file(path).ok();
+        }
+        self.delete(id).await
     }
 
     pub fn limiter(&self) -> &RateLimiter {
@@ -307,6 +358,7 @@ impl DownloadManager {
 
     /// Cancel workers, remove the partial file and delete the row.
     pub async fn delete(&self, id: &str) -> Result<(), String> {
+        self.confirm(id);
         self.stop_and_wait(id).await;
         self.forget_context(id);
         std::fs::remove_file(self.temp_dir.join(format!("{id}.part"))).ok();
